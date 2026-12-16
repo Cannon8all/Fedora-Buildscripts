@@ -230,31 +230,58 @@ ask_part() { # ask_part <component> [n/total] -> exit 0 when the user says yes
 }
 
 # --- interactive multi-select -------------------------------------------------
-# select_items <item...>: a checkbox list. Arrows move, space toggles, enter
-# accepts (results land in SELECTED), q or Esc cancels. Returns 0 on accept,
-# 1 on cancel, and 2 when stdin is not a terminal — then the caller falls
-# back to the per-item y/n questions.
+# select_items <item...>: a checkbox list that fits the terminal — the list
+# scrolls when there are more items than fit on screen. Arrows (or PgUp/PgDn)
+# move, space toggles, enter accepts (results land in SELECTED), q cancels.
+# Returns 0 on accept, 1 on cancel, and 2 when stdin is not a terminal —
+# then the caller falls back to the per-item y/n questions.
 SELECTED=()
 select_items() {
     [ $# -gt 0 ] && [ -t 0 ] || return 2
     local -a items=("$@") on
-    local i cur=0 key seq frame=$(( ${#items[@]} + 2 ))
-    for ((i = 0; i < ${#items[@]}; i++)); do on[i]=0; done
+    local i n=${#items[@]} cur=0 top=0 key seq c term_h term_w name_w name
+    local page_rows frame total_pages
+    for ((i = 0; i < n; i++)); do on[i]=0; done
+    # --- fit to the terminal: keep the frame strictly inside the screen so
+    # the cursor never triggers scrolling, which would smear the redraws.
+    term_h=$(stty size 2>/dev/null | cut -d' ' -f1); term_h=${term_h:-24}
+    term_w=$(stty size 2>/dev/null | cut -d' ' -f2); term_w=${term_w:-80}
+    page_rows=$(( term_h - 3 ))
+    (( page_rows < 1 )) && page_rows=1
+    (( page_rows > n )) && page_rows=$n
+    frame=$(( page_rows + 2 ))            # hint row + item rows + footer row
+    # names long enough to wrap would break the redraw — clip them instead
+    name_w=$(( term_w - 8 ))
+    (( name_w < 8 )) && name_w=8
+    total_pages=$(( (n + page_rows - 1) / page_rows ))
     while :; do
+        # --- keep the cursor visible; scroll the window when needed
+        if (( cur < top )); then
+            top=$cur
+        elif (( cur >= top + page_rows )); then
+            top=$(( cur - page_rows + 1 ))
+        fi
         # --- draw one frame
-        printf '  %sspace = choose, arrows = move, enter = ok%s\n' "$DIM" "$RST"
-        for ((i = 0; i < ${#items[@]}; i++)); do
-            if (( i == cur )); then
-                printf '  %s>%s ' "$CYAN$BOLD" "$RST"
+        printf '  %sspace = choose, arrows/PgUp/PgDn = move, enter = ok  [%d/%d]%s\n' \
+            "$DIM" $(( top / page_rows + 1 )) "$total_pages" "$RST"
+        for ((i = 0; i < page_rows; i++)); do
+            local idx=$(( top + i ))
+            if (( idx < n )); then
+                if (( idx == cur )); then
+                    printf '  %s>%s ' "$CYAN$BOLD" "$RST"
+                else
+                    printf '    '
+                fi
+                if (( on[idx] )); then
+                    printf '%s[x]%s ' "$GREEN$BOLD" "$RST"
+                else
+                    printf '%s[ ]%s ' "$DIM" "$RST"
+                fi
+                name=${items[idx]}
+                printf '%s\n' "${name:0:$name_w}"
             else
-                printf '    '
+                printf '\n'   # padding keeps the frame height constant
             fi
-            if (( on[i] )); then
-                printf '%s[x]%s ' "$GREEN$BOLD" "$RST"
-            else
-                printf '%s[ ]%s ' "$DIM" "$RST"
-            fi
-            printf '%s\n' "${items[i]}"
         done
         printf '  %sq = cancel%s' "$DIM" "$RST"
         printf '\033[%dA\r' "$frame"
@@ -266,15 +293,31 @@ select_items() {
                 # enter — step below the frame and report the picks
                 printf '\033[%dB\r' "$frame"
                 SELECTED=()
-                for ((i = 0; i < ${#items[@]}; i++)); do
+                for ((i = 0; i < n; i++)); do
                     if (( on[i] )); then SELECTED+=("${items[i]}"); fi
                 done
                 return 0 ;;
             $'\x1b')
-                IFS= read -rsn2 -t 0.5 seq || seq=""
+                # read the escape sequence a byte at a time: arrows end after
+                # two bytes ("[A"/"[B"), PgUp/PgDn after three ("[5~"/"[6~") —
+                # a fixed-length read would wait for a byte that never comes
+                # and swallow the next real keypress.
+                seq=""; c=""
+                IFS= read -rsn1 -t 0.5 c || c=""
+                seq="$c"
+                if [ -n "$c" ] && [ "$c" != "~" ]; then
+                    IFS= read -rsn1 -t 0.5 c || c=""
+                    seq="$seq$c"
+                fi
+                if [ "$seq" = "[5" ] || [ "$seq" = "[6" ]; then
+                    IFS= read -rsn1 -t 0.5 c || c=""
+                    seq="$seq$c"
+                fi
                 case "$seq" in
                     "[A") if (( cur > 0 )); then cur=$((cur - 1)); fi ;;
-                    "[B") if (( cur < ${#items[@]} - 1 )); then cur=$((cur + 1)); fi ;;
+                    "[B") if (( cur < n - 1 )); then cur=$((cur + 1)); fi ;;
+                    "[5~") cur=$(( cur - page_rows )); if (( cur < 0 )); then cur=0; fi ;;
+                    "[6~") cur=$(( cur + page_rows )); if (( cur > n - 1 )); then cur=$(( n - 1 )); fi ;;
                 esac ;;
             q|Q|$'\x03') printf '\n'; return 1 ;;
         esac
