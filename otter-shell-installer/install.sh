@@ -3,7 +3,9 @@
 #
 # Installs prebuilt component tarballs (from ../otter-shell-build/output and
 # ../zoolander-build/output, or a directory you point it at) onto the system
-# with sudo tar. Numbered choices:
+# with sudo tar. When a tarball is missing, it offers to run the matching
+# build script (../zoolander-build/build.sh or ../otter-shell-build/build.sh)
+# first and installs afterwards. Numbered choices:
 #
 #   1  Otter Shell core + settings — asks y/n for every individual part
 #      (no display manager)
@@ -126,13 +128,50 @@ confirm() { # confirm <prompt> -> exit 0 on yes
 }
 
 ask_part() { # ask_part <component> -> exit 0 when the user says yes
-    local name=$1 ans="" path
-    if ! path=$(resolve "$name"); then
-        printf '  %-28s (not built — skipping)\n' "$name"
-        return 1
-    fi
-    read -r -p "  install $name? [y/N] " ans || true
+    local name=$1 ans="" note=""
+    resolve "$name" >/dev/null 2>&1 || note=" (tarball missing — will be built)"
+    read -r -p "  install $name$note? [y/N] " ans || true
     case "$ans" in [Yy]|[Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
+}
+
+# Build script for a component, when its tarball has to be created.
+build_script_for() {
+    case "$1" in
+        zoolander|zoolander-settings) printf '%s' "$HERE/../zoolander-build/build.sh" ;;
+        *)                            printf '%s' "$HERE/../otter-shell-build/build.sh" ;;
+    esac
+}
+
+# ensure_built <component...>: build whatever tarballs are missing, then
+# re-check. The otter-shell build script builds the whole app set in one go
+# (it shares deps steps), so one run covers any number of its components.
+ensure_built() {
+    local names=("$@") missing=() n s ran=""
+    for n in "${names[@]}"; do
+        resolve "$n" >/dev/null 2>&1 || missing+=("$n")
+    done
+    [ ${#missing[@]} -eq 0 ] && return 0
+    echo
+    echo "No tarballs found yet for: ${missing[*]}"
+    confirm "Run the build script(s) now to create them?" || return 1
+    for n in "${missing[@]}"; do
+        s=$(build_script_for "$n")
+        case " $ran " in *" $s "*) continue ;; esac
+        ran+=" $s"
+        if [ ! -f "$s" ]; then
+            echo "error: build script not found: $s" >&2
+            return 1
+        fi
+        echo "running $s (this takes a while) ..."
+        $SUDO bash "$s" || { echo "error: $s failed" >&2; return 1; }
+    done
+    for n in "${missing[@]}"; do
+        resolve "$n" >/dev/null 2>&1 || {
+            echo "error: still no tarball for $n after building" >&2
+            return 1
+        }
+    done
+    return 0
 }
 
 install_set() { # install_set <name...> — with one confirmation
@@ -238,19 +277,21 @@ EOF
                 if [ ${#picked[@]} -eq 0 ]; then
                     echo "nothing selected."
                 else
-                    install_set "${picked[@]}" || true
+                    ensure_built "${picked[@]}" && install_set "${picked[@]}" || true
                 fi
                 ;;
             2)
-                install_set "${ZOOLANDER[@]}" || true
+                ensure_built "${ZOOLANDER[@]}" && install_set "${ZOOLANDER[@]}" || true
                 ;;
             3)
-                install_set "${ZOOLANDER[@]}" "${CORE[@]}" "${SETTINGS[@]}" \
-                             "${EXTRAS[@]}" "${APPS_REST[@]}" || true
+                ensure_built "${ZOOLANDER[@]}" "${CORE[@]}" "${SETTINGS[@]}" \
+                             "${EXTRAS[@]}" "${APPS_REST[@]}" \
+                    && install_set "${ZOOLANDER[@]}" "${CORE[@]}" "${SETTINGS[@]}" \
+                                   "${EXTRAS[@]}" "${APPS_REST[@]}" || true
                 ;;
             4)
                 if confirm "Install the otter greeter (display manager)?"; then
-                    install_set "${GREETER[@]}" || true
+                    ensure_built "${GREETER[@]}" && install_set "${GREETER[@]}" || true
                     if ! printf '%s\n' "${MISSING[@]}" | grep -qx otter-greeter; then
                         greeter_setup
                         greeter_notes
