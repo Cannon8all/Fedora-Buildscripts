@@ -7,7 +7,7 @@
 # build script (../zoolander-build/build.sh or ../otter-shell-build/build.sh)
 # first and installs afterwards. Numbered choices:
 #
-#   1  Otter Shell core + settings — asks y/n for every individual part
+#   1  Otter-Shell Core + Otter-Settings — asks y/n for every individual part
 #      (no display manager)
 #   2  Zoolander + zoolander-settings
 #   3  Full desktop — everything above plus the other apps and the AI extras
@@ -33,10 +33,10 @@ Usage:
   ./install.sh <components-dir>   use one directory holding the tarballs
 
 Menu choices:
-  1  Core + settings    choose the parts you want, one by one
-  2  Zoolander          desktop shell + zoolander-settings
-  3  Full desktop       everything except the display manager
-  4  Otter greeter      display manager (optional add-on)
+  1  Otter-Shell Core + Otter-Settings  choose the parts you want, one by one
+  2  Zoolander                          desktop shell + zoolander-settings
+  3  Full desktop                       everything except the display manager
+  4  Otter greeter                      display manager (optional add-on)
   l  show what is available
   q  quit
 
@@ -330,10 +330,10 @@ main() {
         cat <<EOF
   ${BOLD}What do you want to install?${RST}
 
-   ${GREEN}${BOLD}1${RST}) ${BOLD}Core + settings${RST}    choose the parts you want, one by one
-   ${GREEN}${BOLD}2${RST}) ${BOLD}Zoolander${RST}          desktop shell + zoolander-settings
-   ${GREEN}${BOLD}3${RST}) ${BOLD}Full desktop${RST}       everything except the display manager
-   ${GREEN}${BOLD}4${RST}) ${BOLD}Otter greeter${RST}      display manager — optional add-on
+   ${GREEN}${BOLD}1${RST}) ${BOLD}Otter-Shell Core + Otter-Settings${RST}   choose the parts you want, one by one
+   ${GREEN}${BOLD}2${RST}) ${BOLD}Zoolander${RST}                           desktop shell + zoolander-settings
+   ${GREEN}${BOLD}3${RST}) ${BOLD}Full desktop${RST}                        everything except the display manager
+   ${GREEN}${BOLD}4${RST}) ${BOLD}Otter greeter${RST}                       display manager — optional add-on
 
    ${DIM}l) show what is available      q) quit${RST}
 
@@ -342,7 +342,7 @@ EOF
         case "$choice" in
             1)
                 echo
-                echo "Otter Shell core + settings — answer per part:"
+                echo "Otter-Shell Core + Otter-Settings — answer per part:"
                 local picked=() part i=0
                 local total=$(( ${#CORE[@]} + ${#SETTINGS[@]} ))
                 for part in "${CORE[@]}" "${SETTINGS[@]}"; do
