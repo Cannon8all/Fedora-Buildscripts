@@ -9,6 +9,7 @@
 #   /work/prefix        staged /usr tree with all three components
 #   /work/.cache        otr/LLVM/mold/libc download cache, kept between runs
 set -eu
+START=$(date +%s)
 
 # Root check: the dnf step and the default $WORK (/work) both need root.
 if [ "$(id -u)" -ne 0 ]; then
@@ -237,4 +238,4 @@ mkdir -p "$WORK/components"
 # Make the results world-readable.
 chmod -R a+rX "$WORK" 2>/dev/null || true
 du -sh "$PREFIX"
-log "done: staged tree in $PREFIX, tarball in $WORK/zoolander-stack-fc45-x86_64.tar.gz"
+log "done: staged tree in $PREFIX, tarball in $WORK/zoolander-stack-fc45-x86_64.tar.gz (took $(( ($(date +%s) - START) / 60 )) min)"

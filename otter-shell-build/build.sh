@@ -14,6 +14,7 @@
 # its "deps" step first (if it has one), then install into a DESTDIR. The
 # repo/version pins come from the zenith clone's pins.json (train 0.13.0).
 set -eu
+START=$(date +%s)
 
 # Root check: the dnf step and the default $WORK (/work) both need root.
 if [ "$(id -u)" -ne 0 ]; then
@@ -339,4 +340,4 @@ if [ -s "$WORK/FAILED" ]; then
     cat "$WORK/FAILED" >&2
     exit 1
 fi
-log "done: component tarballs in $COMPONENTS"
+log "done: component tarballs in $COMPONENTS (took $(( ($(date +%s) - START) / 60 )) min)"

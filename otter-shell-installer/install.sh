@@ -17,8 +17,35 @@
 # Usage:
 #   ./install.sh                 interactive menu
 #   ./install.sh --list          show which components were found
+#   ./install.sh --help          usage
 #   ./install.sh <components-dir>   use one directory holding the tarballs
 set -eu
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+    cat <<'EOF'
+otter-shell installer — installs the otter-shell desktop stack from
+prebuilt component tarballs, or builds them on the spot when missing.
+
+Usage:
+  ./install.sh                    interactive menu
+  ./install.sh --list             show which components were found
+  ./install.sh --help             this help
+  ./install.sh <components-dir>   use one directory holding the tarballs
+
+Menu choices:
+  1  Otter Shell core + settings   asks y/n for every individual part
+  2  Zoolander + zoolander-settings
+  3  Full desktop                  everything above plus the other apps
+                                   and the AI extras (no display manager)
+  4  Otter greeter                 the display manager (optional)
+  l  list found components
+  q  quit
+
+Note: building missing components requires Fedora 45 or newer (the otr
+toolchain needs glibc 2.44). Installing existing tarballs works anywhere.
+EOF
+    exit 0
+fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -104,8 +131,10 @@ fi
 
 INSTALLED=()
 MISSING=()
+FAILED=()
 
-# install_one <component>
+# install_one <component> — never aborts the run on a bad tarball; the
+# failure is collected and reported in the summary.
 install_one() {
     local name=$1 path
     if ! path=$(resolve "$name"); then
@@ -114,11 +143,15 @@ install_one() {
         return 0
     fi
     echo "  install $name ..."
-    $SUDO tar -xzf "$path" -C /
-    INSTALLED+=("$name")
-    # Record what went in, for reference.
-    echo "$(date -Is) install $name $path" \
-        | $SUDO tee -a /var/lib/otter-shell-installer.log >/dev/null
+    if $SUDO tar -xzf "$path" -C /; then
+        INSTALLED+=("$name")
+        # Record what went in, for reference.
+        echo "$(date -Is) install $name $path" \
+            | $SUDO tee -a /var/lib/otter-shell-installer.log >/dev/null
+    else
+        echo "  FAILED  $name: could not extract $path" >&2
+        FAILED+=("$name")
+    fi
 }
 
 confirm() { # confirm <prompt> -> exit 0 on yes
@@ -127,11 +160,23 @@ confirm() { # confirm <prompt> -> exit 0 on yes
     case "$ans" in [Yy]|[Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
 }
 
-ask_part() { # ask_part <component> -> exit 0 when the user says yes
-    local name=$1 ans="" note=""
+ask_part() { # ask_part <component> [n/total] -> exit 0 when the user says yes
+    local name=$1 tag=${2:+[$2] } ans="" note=""
     resolve "$name" >/dev/null 2>&1 || note=" (tarball missing — will be built)"
-    read -r -p "  install $name$note? [y/N] " ans || true
+    read -r -p "  ${tag}install $name$note? [y/N] " ans || true
     case "$ans" in [Yy]|[Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
+}
+
+# The build scripts are pinned to Fedora 45-era tooling (glibc 2.44); warn
+# early instead of failing deep inside a 30-minute build.
+check_build_host() {
+    if [ -r /etc/os-release ] \
+       && ! grep -Eq '^VERSION_ID="?(4[5-9]|[5-9][0-9])' /etc/os-release; then
+        echo
+        echo "warning: the build scripts are written for Fedora 45 or newer" >&2
+        echo "warning: (the otr toolchain needs glibc 2.44); the build will" >&2
+        echo "warning: probably fail on this system." >&2
+    fi
 }
 
 # Build script for a component, when its tarball has to be created.
@@ -154,6 +199,7 @@ ensure_built() {
     echo
     echo "No tarballs found yet for: ${missing[*]}"
     confirm "Run the build script(s) now to create them?" || return 1
+    check_build_host
     for n in "${missing[@]}"; do
         s=$(build_script_for "$n")
         case " $ran " in *" $s "*) continue ;; esac
@@ -176,6 +222,7 @@ ensure_built() {
 
 install_set() { # install_set <name...> — with one confirmation
     local names=("$@") n
+    INSTALLED=(); MISSING=(); FAILED=()
     echo
     echo "The following components will be extracted onto / :"
     for n in "${names[@]}"; do
@@ -192,6 +239,19 @@ install_set() { # install_set <name...> — with one confirmation
     for n in "${names[@]}"; do
         resolve "$n" >/dev/null && install_one "$n"
     done
+    echo
+    echo "installed ${#INSTALLED[@]} of ${#names[@]} component(s)"
+    if [ ${#FAILED[@]} -gt 0 ]; then
+        echo "failed:    ${FAILED[*]}  (see the error above)" >&2
+    fi
+    if [ ${#MISSING[@]} -gt 0 ]; then
+        echo "missing:   ${MISSING[*]}  (no tarball found — rerun and choose" >&2
+        echo "          to build, or download the tarballs first)" >&2
+    fi
+    if [ ${#FAILED[@]} -eq 0 ] && [ ${#INSTALLED[@]} -gt 0 ]; then
+        echo
+        echo "Log out and pick a session at your login screen to use it."
+    fi
     return 0
 }
 
@@ -270,9 +330,11 @@ EOF
             1)
                 echo
                 echo "Otter Shell core + settings — answer per part:"
-                local picked=() part
+                local picked=() part i=0
+                local total=$(( ${#CORE[@]} + ${#SETTINGS[@]} ))
                 for part in "${CORE[@]}" "${SETTINGS[@]}"; do
-                    if ask_part "$part"; then picked+=("$part"); fi
+                    i=$((i + 1))
+                    if ask_part "$part" "$i/$total"; then picked+=("$part"); fi
                 done
                 if [ ${#picked[@]} -eq 0 ]; then
                     echo "nothing selected."
@@ -291,10 +353,11 @@ EOF
                 ;;
             4)
                 if confirm "Install the otter greeter (display manager)?"; then
-                    ensure_built "${GREETER[@]}" && install_set "${GREETER[@]}" || true
-                    if ! printf '%s\n' "${MISSING[@]}" | grep -qx otter-greeter; then
-                        greeter_setup
-                        greeter_notes
+                    if ensure_built "${GREETER[@]}" && install_set "${GREETER[@]}"; then
+                        if printf '%s\n' "${INSTALLED[@]}" | grep -qx otter-greeter; then
+                            greeter_setup
+                            greeter_notes
+                        fi
                     fi
                 fi
                 ;;
