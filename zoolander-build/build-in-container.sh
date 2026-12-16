@@ -1,0 +1,233 @@
+#! /bin/bash
+# Builds otr, zoolander and zoolander-settings from source. Runs inside the
+# fedora:45 container started by build.sh; everything lands under /work:
+#
+#   /work/src           sibling checkouts (otr resolves deps by relative path)
+#   /work/boot          the boot otr toolchain, unpacked from the PikaOS .deb
+#   /work/otr-out       otr built from source (stage 1 + installed toolchain)
+#   /work/prefix        staged /usr tree with all three components
+#   /work/.cache        otr/LLVM/mold/libc download cache, kept between runs
+set -eu
+
+# --- versions ---------------------------------------------------------------
+OTR_VERSION=0.2.8
+ZOO_VERSION=0.1.67
+ZS_VERSION=0.13.91
+LUAJIT_PIN=1edc3e52b67eaf6ce5f809be8e17d6862594b8bc
+OTR_DEB=otr_0.2.8-101pika1_amd64_ac96bc48ca88f9a4.deb
+OTR_DEB_URL="https://ppa.pika-os.com/pool/o/otr/$OTR_DEB"
+# zoolander-settings' dependency closure, at the pins of zenith train 0.13.0
+# (otter-theme pulls in otter-conf, which is not in its own otr.toml).
+SETTINGS_DEPS="otter-geo=0.13.45 otter-utils=0.13.61 otter-conf=0.13.73 \
+    otter-theme=0.13.50 otter-render=0.13.89 otter-wayland=0.13.91 \
+    otter-ui=0.13.86 otter-desktop=0.13.86"
+
+WORK=/work
+SRC=$WORK/src
+PREFIX=$WORK/prefix
+CACHE=$WORK/cache
+# otr keeps its compiler and download caches under $HOME.
+export HOME=$WORK
+
+log() { printf '\n==> %s\n' "$*"; }
+
+# --- 0. clean previous results, keep the download cache ---------------------
+rm -rf "$SRC" "$PREFIX" "$WORK/otr-out" "$WORK/boot-deb"
+mkdir -p "$SRC" "$PREFIX" "$CACHE"
+
+# --- 1. tools ----------------------------------------------------------------
+log "installing build tools"
+dnf install -y -q \
+    git curl tar xz gzip zstd binutils findutils which file \
+    gcc gcc-c++ make pkgconf-pkg-config libzstd-devel \
+    libdrm-devel mesa-libgbm-devel libinput-devel libseat-devel systemd-devel \
+    libxcb-devel libX11-devel freetype-devel harfbuzz-devel fontconfig-devel \
+    fribidi-devel gdk-pixbuf2-devel cairo-devel libxkbcommon-devel \
+    pipewire-devel vulkan-loader-devel wayland-devel \
+    >/dev/null
+
+# The otr toolchain's libc bundle unpacks .deb files with dpkg-deb, which
+# Fedora does not ship; ar + tar do the same job.
+cat > /usr/local/bin/dpkg-deb <<'EOF'
+#!/bin/sh
+set -eu
+[ "$1" = "-x" ] || { echo "dpkg-deb shim: only -x is supported" >&2; exit 1; }
+deb=$2 dest=$3
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+(cd "$tmp" && ar x "$deb")
+mkdir -p "$dest"
+for t in "$tmp"/data.tar.*; do tar -xf "$t" -C "$dest"; done
+EOF
+chmod +x /usr/local/bin/dpkg-deb
+
+# --- 2. sources ---------------------------------------------------------------
+# otr resolves package dependencies by relative path, so every repo lands as
+# a sibling of the one that depends on it, under /work/src.
+clone() { # <gitea-path> <tag> <dest>
+    if [ ! -d "$3/.git" ]; then
+        git clone -q --depth 1 -b "$2" "https://git.pika-os.com/$1.git" "$3"
+    fi
+}
+
+log "cloning sources"
+clone general-packages/otr          "v$OTR_VERSION" "$SRC/otr"
+clone otter-shell/zoolander         "v$ZOO_VERSION" "$SRC/zoolander"
+clone otter-shell/zooland           "v$ZOO_VERSION" "$SRC/zooland"
+clone otter-shell/zoolander-settings "v$ZS_VERSION" "$SRC/zoolander-settings"
+for r in $SETTINGS_DEPS; do
+    clone "otter-shell/${r%%=*}" "v${r##*=}" "${SRC}/${r%%=*}"
+done
+
+# The live Debian pool has dropped glibc 2.44-3 (it carries 2.44-5 now), so
+# the two arm64 debs bundle.sh pins 404 there. The snapshot archive still has
+# them, byte-identical (checksums are pinned upstream in bundle.sh).
+sed -i -e 's|\$debian/g/glibc/libc6_2\.44-3_arm64\.deb|$debian_snapshot/20261201T000000Z/pool/main/g/glibc/libc6_2.44-3_arm64.deb|' \
+       -e 's|\$debian/g/glibc/libc6-dev_2\.44-3_arm64\.deb|$debian_snapshot/20261201T000000Z/pool/main/g/glibc/libc6-dev_2.44-3_arm64.deb|' \
+    "$SRC/otr/tools/libc/bundle.sh"
+grep -q '20261201T000000Z/pool/main/g/glibc' "$SRC/otr/tools/libc/bundle.sh" \
+    || { echo "build: could not patch bundle.sh for the Debian snapshot" >&2; exit 1; }
+
+# The pinned static LuaJIT, where vendor/fetch-luajit.sh would put it.
+if [ ! -f "$SRC/zoolander/vendor/luajit/Makefile" ]; then
+    mkdir -p "$SRC/zoolander/vendor/luajit"
+    curl -sfL "https://github.com/LuaJIT/LuaJIT/archive/$LUAJIT_PIN.tar.gz" \
+        | tar -xz -C "$SRC/zoolander/vendor/luajit" --strip-components=1
+fi
+
+# --- 3. boot otr ---------------------------------------------------------------
+# otr is built by an installed otr. The bootstrap release tarballs need a
+# login on git.pika-os.com, so the boot compiler comes from the PikaOS .deb
+# instead: the same 0.2.8 toolchain, unpacked with the shim above.
+if [ ! -x "$WORK/boot/otr/bin/otr" ]; then
+    log "fetching the boot otr toolchain ($OTR_DEB)"
+    curl -sfL -A 'Debian APT-HTTP/1.3' -o "$CACHE/$OTR_DEB" "$OTR_DEB_URL"
+    dpkg-deb -x "$CACHE/$OTR_DEB" "$WORK/boot-deb"
+    mkdir -p "$WORK/boot"
+    mv "$WORK/boot-deb/usr/lib/otr" "$WORK/boot/otr"
+    rm -rf "$WORK/boot-deb"
+fi
+BOOT=$WORK/boot/otr/bin/otr
+
+# --- 4. build otr --------------------------------------------------------------
+# install stages a complete toolchain in --out: mold, the bundled LLVM 23.1.3,
+# TPDE and the C libraries beside bin/otr. The boot compiler builds stage 1,
+# which then rebuilds itself; downloads are checksum-pinned in $HOME/.cache/otr.
+log "building otr $OTR_VERSION from source (the long one)"
+(
+    cd "$SRC/otr"
+    "$BOOT" run build.otr -- install --out "$WORK/otr-out" --boot "$BOOT"
+)
+OTR=$WORK/otr-out/bin/otr
+[ -x "$OTR" ] || { echo "build: no compiler at $OTR" >&2; exit 1; }
+
+# --- 5. build zoolander ---------------------------------------------------------
+# The same commands as install-system.sh, debian/rules and the RPM spec, at
+# the baseline CPU.
+log "building zoolander $ZOO_VERSION"
+(
+    cd "$SRC/zoolander"
+    export OTR
+    make -C vendor/luajit -j"$(nproc)" BUILDMODE=static CFLAGS='-fPIC'
+    mkdir -p otr-out
+    cd otr-out
+    "$OTR" build ../otr/native_main.otr --release --cpu baseline \
+        -rpath '$ORIGIN/../lib64/zoolander' -o zoolander
+    "$OTR" build ../otr/bell_player.otr ../otr/bell_audio_ffi.c --release --cpu baseline \
+        --lib shared --pkg-config libpipewire-0.3 -I ../otr -o libzoolander_bell.so
+    "$OTR" build ../otr/audio_visualizer/capture_lib.otr ../otr/bell_audio_ffi.c \
+        ../otr/audio_visualizer/capture_ffi.c --release --cpu baseline \
+        --lib shared --pkg-config libpipewire-0.3 -I ../otr \
+        -o libzoolander_audio_visualizer.so
+    "$OTR" build ../wsi/layer.otr --release --cpu baseline --lib shared \
+        -l wayland-client -l xcb -l X11-xcb -o libVkLayer_zoolander_wsi.so
+    # A full path, one manifest per architecture, like the Debian build.
+    "$OTR" run ../wsi/manifest.otr -- /usr/lib64/libVkLayer_zoolander_wsi.so \
+        > zoolander_wsi.json
+)
+
+# --- 6. stage zoolander ----------------------------------------------------------
+# The same layout the RPM and the Debian packages install to.
+log "staging zoolander into $PREFIX"
+Z=$SRC/zoolander
+install -Dm755 "$Z/otr-out/zoolander" \
+    "$PREFIX/usr/bin/zoolander"
+install -Dm755 "$Z/zoolanderctl" \
+    "$PREFIX/usr/bin/zoolanderctl"
+install -Dm755 "$Z/debian/zoolander-session" \
+    "$PREFIX/usr/bin/zoolander-session"
+install -Dm644 "$Z/otr-out/libzoolander_bell.so" \
+    "$PREFIX/usr/lib64/zoolander/libzoolander_bell.so"
+install -Dm644 "$Z/otr-out/libzoolander_audio_visualizer.so" \
+    "$PREFIX/usr/lib64/zoolander/libzoolander_audio_visualizer.so"
+install -Dm644 "$Z/otr-out/libVkLayer_zoolander_wsi.so" \
+    "$PREFIX/usr/lib64/libVkLayer_zoolander_wsi.so"
+install -Dm644 "$Z/otr-out/zoolander_wsi.json" \
+    "$PREFIX/usr/share/vulkan/implicit_layer.d/zoolander_wsi.json"
+install -d "$PREFIX/usr/share/wayland-sessions"
+sed -e 's|^Exec=.*|Exec=/usr/bin/zoolander-session|' \
+    -e 's|/usr/local/bin/|/usr/bin/|' \
+    "$Z/zoolander.desktop" > "$PREFIX/usr/share/wayland-sessions/zoolander.desktop"
+install -Dm644 "$Z/zoolander-portals.conf" \
+    "$PREFIX/usr/share/xdg-desktop-portal/zoolander-portals.conf"
+# Found through the binary's prefix: /usr/bin/zoolander reads
+# /usr/share/zoolander/config.
+install -d "$PREFIX/usr/share/zoolander/config"
+install -m644 "$Z"/config/starter/*.lua "$PREFIX/usr/share/zoolander/config/"
+install -d "$PREFIX/usr/share/zoolander/sounds"
+install -m644 "$Z"/share/zoolander/sounds/*.wav \
+    "$PREFIX/usr/share/zoolander/sounds/"
+install -Dm644 "$Z/LICENSE" "$PREFIX/usr/share/doc/zoolander/LICENSE"
+
+# --- 7. build + stage zoolander-settings ------------------------------------------
+# The package's own recipe, as zenith runs it: the deps step fetches and
+# compiles otter-render's C libraries with the bundled clang, then install
+# stages the app under $DESTDIR$PREFIX.
+log "building zoolander-settings $ZS_VERSION"
+(
+    cd "$SRC/zoolander-settings"
+    export OTR
+    "$OTR" run otr/build.otr -- deps
+    DESTDIR="$PREFIX" "$OTR" run otr/build.otr -- install --prefix /usr --cpu baseline
+)
+
+# --- 8. checks ---------------------------------------------------------------------
+log "checking results"
+for f in "$PREFIX/usr/bin/zoolander" "$PREFIX/usr/bin/zoolander-settings"; do
+    [ -x "$f" ] || { echo "build: missing $f" >&2; exit 1; }
+    file "$f"
+done
+for f in "$PREFIX/usr/bin/zoolander" "$PREFIX/usr/bin/zoolander-settings"; do
+    missing=$(ldd "$f" 2>/dev/null | grep "not found" || true)
+    if [ -n "$missing" ]; then
+        echo "build: $f has unresolved libraries:" >&2
+        echo "$missing" >&2
+        exit 1
+    fi
+done
+# The zoolander binary must not need otr at runtime; the toolchain stays in
+# /work/otr-out.
+if strings "$PREFIX/usr/bin/zoolander" | grep -q "/usr/lib/otr\|libotr"; then
+    echo "build: warning: zoolander references the otr toolchain" >&2
+fi
+
+tar -C "$PREFIX" -czf "$WORK/zoolander-stack-fc45-x86_64.tar.gz" .
+
+# Per-component tarballs for the otter-shell installer (same usr/ layout).
+log "packing per-component tarballs"
+mkdir -p "$WORK/components"
+(
+    cd "$PREFIX"
+    tar -czf "$WORK/components/zoolander.tar.gz" \
+        usr/bin/zoolander usr/bin/zoolanderctl usr/bin/zoolander-session \
+        usr/lib64/zoolander usr/lib64/libVkLayer_zoolander_wsi.so \
+        usr/share/vulkan usr/share/wayland-sessions usr/share/xdg-desktop-portal \
+        usr/share/zoolander usr/share/doc/zoolander
+    tar -czf "$WORK/components/zoolander-settings.tar.gz" \
+        usr/bin/zoolander-settings usr/share/applications/zoolander-settings.desktop \
+        usr/share/icons/hicolor/*/apps/zoolander-settings.png
+)
+
+# So the host user can read the log and copy the tarball out.
+chmod -R a+rX "$WORK" 2>/dev/null || true
+du -sh "$PREFIX"
+log "done: staged tree in $PREFIX, tarball in $WORK/zoolander-stack-fc45-x86_64.tar.gz"

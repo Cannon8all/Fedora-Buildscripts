@@ -1,0 +1,275 @@
+#! /bin/bash
+# Interactive installer for the otter-shell desktop stack.
+#
+# Installs prebuilt component tarballs (from ../otter-shell-build/output and
+# ../zoolander-build/output, or a directory you point it at) onto the system
+# with sudo tar. Numbered choices:
+#
+#   1  Otter Shell core + settings — asks y/n for every individual part
+#      (no display manager)
+#   2  Zoolander + zoolander-settings
+#   3  Full desktop — everything above plus the other apps and the AI extras
+#      (still no display manager; that is choice 4)
+#   4  Otter greeter — the display manager, installed as an optional extra
+#
+# Usage:
+#   ./install.sh                 interactive menu
+#   ./install.sh --list          show which components were found
+#   ./install.sh <components-dir>   use one directory holding the tarballs
+set -eu
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+# --- component groups (mirroring otter-zenith's metapackages) ----------------
+# Otter Shell core, from the otter-shell-core metapackage.
+# (otter-rec is not listed: its NVENC writer needs NVIDIA CUDA headers,
+# which Fedora does not ship, so the build script skips it.)
+CORE=(
+    xdg-desktop-portal-otter otter-bar otter-launcher otter-term
+    otter-wallpaper otter-osd otter-notifications otter-polkit
+    otter-keyring otter-keyring-gui otter-idle otter-lock otter-logout
+    otter-theme-gen otter-search otter-clip otter-weather otter-screenshot
+    otter-overview otter-shell-fonts
+)
+SETTINGS=(otter-settings)
+# AI/speech extras, from the otter-shell-extras metapackage. The model files
+# are not part of these tarballs and must be downloaded separately.
+# (otter-assist-data needs no entry: its knowledge indexes ship inside the
+# otter-assist tarball.)
+EXTRAS=(otter-transcribe otter-vox otter-assist otter-assistant)
+# The rest of the desktop, from the otter-shell metapackage (minus the
+# greeter, which is choice 4) plus the remaining built apps.
+# Not here: otter-pkg, otter-first-setup, otter-welcome, otter-kernel-manager
+# and otter-device-manager — their zapt deps link the system libapt-pkg,
+# which Fedora does not ship (Debian-only).
+APPS_REST=(
+    otter-files otter-dock otter-taskbar otter-keybindhelp
+    otter-monitor otter-jade otter-clicker otter-shot otter-cal otter-calc
+    otter-emoji otter-note otter-pick otter-timer otter-nightlight otter-music
+    otter-video otter-image-viewer otter-edit otter-layouts otter-groove
+    otter-appstream otter-installer otter-shell-plugins
+    otter-plugin-factory otter-bluetooth-plugin
+)
+GREETER=(otter-greeter)
+ZOOLANDER=(zoolander zoolander-settings)
+
+# --- locate the tarballs -------------------------------------------------------
+SEARCH_DIRS=()
+if [ $# -ge 1 ] && [ "$1" != "--list" ] && [ -d "$1" ]; then
+    SEARCH_DIRS=("$1")
+else
+    SEARCH_DIRS=(
+        "$HERE/components"
+        "$HERE/output/components"
+        "$HERE/../otter-shell-build/output/components"
+        "$HERE/../zoolander-build/output/components"
+    )
+fi
+
+# resolve <component> -> path of its tarball, or nothing
+resolve() {
+    local d
+    for d in "${SEARCH_DIRS[@]}"; do
+        [ -f "$d/$1.tar.gz" ] && { printf '%s' "$d/$1.tar.gz"; return 0; }
+    done
+    return 1
+}
+
+list_components() {
+    local seen=" " name d found=0
+    for d in "${SEARCH_DIRS[@]}"; do
+        [ -d "$d" ] || continue
+        echo "components in $d:"
+        for f in "$d"/*.tar.gz; do
+            [ -f "$f" ] || continue
+            name=$(basename "$f" .tar.gz)
+            case "$seen" in *" $name "*) continue ;; esac
+            seen+="$name "
+            printf '  %-28s %s\n' "$name" "$(du -h "$f" | cut -f1)"
+            found=1
+        done
+    done
+    [ "$found" = 1 ] || echo "  (none found — run the build scripts first)"
+}
+
+# --- sudo handling ---------------------------------------------------------------
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then
+    command -v sudo >/dev/null 2>&1 || { echo "error: need root or sudo" >&2; exit 1; }
+    SUDO="sudo"
+fi
+
+INSTALLED=()
+MISSING=()
+
+# install_one <component>
+install_one() {
+    local name=$1 path
+    if ! path=$(resolve "$name"); then
+        echo "  skip $name: no tarball found"
+        MISSING+=("$name")
+        return 0
+    fi
+    echo "  install $name ..."
+    $SUDO tar -xzf "$path" -C /
+    INSTALLED+=("$name")
+    # Record what went in, for reference.
+    echo "$(date -Is) install $name $path" \
+        | $SUDO tee -a /var/lib/otter-shell-installer.log >/dev/null
+}
+
+confirm() { # confirm <prompt> -> exit 0 on yes
+    local ans=""
+    read -r -p "$1 [y/N] " ans || true
+    case "$ans" in [Yy]|[Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
+}
+
+ask_part() { # ask_part <component> -> exit 0 when the user says yes
+    local name=$1 ans="" path
+    if ! path=$(resolve "$name"); then
+        printf '  %-28s (not built — skipping)\n' "$name"
+        return 1
+    fi
+    read -r -p "  install $name? [y/N] " ans || true
+    case "$ans" in [Yy]|[Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
+}
+
+install_set() { # install_set <name...> — with one confirmation
+    local names=("$@") n
+    echo
+    echo "The following components will be extracted onto / :"
+    for n in "${names[@]}"; do
+        if resolve "$n" >/dev/null; then
+            printf '  + %s\n' "$n"
+        else
+            printf '  - %s (tarball missing, will be skipped)\n' "$n"
+            MISSING+=("$n")
+        fi
+    done
+    echo
+    echo "Note: extraction overwrites existing files at these paths."
+    confirm "Proceed?" || { echo "aborted."; return 1; }
+    for n in "${names[@]}"; do
+        resolve "$n" >/dev/null && install_one "$n"
+    done
+    return 0
+}
+
+# --- greeter-specific setup (ports zenith's otter-greeter.postinst) ------------
+greeter_setup() {
+    [ -d /usr/share/otter-greeter/skel ] || return 0
+    if ! getent group otter-greeter >/dev/null; then
+        $SUDO groupadd -r otter-greeter
+    fi
+    if ! getent passwd otter-greeter >/dev/null; then
+        $SUDO useradd -r -d /var/lib/otter-greeter -g otter-greeter \
+            -G video,render -s /usr/sbin/nologin otter-greeter
+    else
+        $SUDO usermod -aG video,render otter-greeter 2>/dev/null || true
+    fi
+    $SUDO install -d -o otter-greeter -g otter-greeter -m 0750 \
+        /var/lib/otter-greeter
+    # Seed the wallpaper-reactive theme config, keeping anything already there.
+    local f
+    for f in theme.conf otter-theme-gen.conf generated-colors.conf; do
+        [ -f "/usr/share/otter-greeter/skel/otter-shell/$f" ] \
+            && $SUDO test -e "/var/lib/otter-greeter/.config/otter-shell/$f" \
+            || $SUDO install -D -o otter-greeter -g otter-greeter -m 0644 \
+                 "/usr/share/otter-greeter/skel/otter-shell/$f" \
+                 "/var/lib/otter-greeter/.config/otter-shell/$f" 2>/dev/null || true
+    done
+    for f in layouts/current.conf spacing/standard.conf; do
+        [ -f "/usr/share/otter-greeter/skel/otter-shell/$f" ] \
+            && $SUDO test -e "/var/lib/otter-greeter/.config/otter-shell/$f" \
+            || $SUDO install -D -o otter-greeter -g otter-greeter -m 0644 \
+                 "/usr/share/otter-greeter/skel/otter-shell/$f" \
+                 "/var/lib/otter-greeter/.config/otter-shell/$f" 2>/dev/null || true
+    done
+    $SUDO chown -R otter-greeter:otter-greeter /var/lib/otter-greeter \
+        2>/dev/null || true
+}
+
+greeter_notes() {
+    cat <<'EOF'
+
+Otter greeter installed. To make it your display manager:
+
+  1. Disable your current one (for GNOME: sudo systemctl disable --now gdm)
+  2. Enable the greeter:      sudo systemctl enable --now otter-greeter.service
+
+PAM configuration is in /etc/pam.d/otter-greeter*; fingerprint support needs
+fprintd. The greeter runs the zoolander session for the logged-in user.
+EOF
+}
+
+# --- menu ------------------------------------------------------------------------
+main() {
+    echo "otter-shell installer"
+    echo "component directories:"
+    for d in "${SEARCH_DIRS[@]}"; do
+        [ -d "$d" ] && echo "  $d"
+    done
+    echo
+    while :; do
+        cat <<'EOF'
+Choose what to install:
+
+  1) Otter Shell core + settings   (y/n for every individual part,
+                                    no display manager)
+  2) Zoolander + zoolander-settings
+  3) Full desktop                  (zoolander, zoolander-settings, core,
+                                    settings, the other apps and the extras —
+                                    everything except the display manager)
+  4) Otter greeter                 (the display manager, optional)
+
+  l) List found components
+  q) Quit
+EOF
+        read -r -p "> " choice || break
+        case "$choice" in
+            1)
+                echo
+                echo "Otter Shell core + settings — answer per part:"
+                local picked=() part
+                for part in "${CORE[@]}" "${SETTINGS[@]}"; do
+                    if ask_part "$part"; then picked+=("$part"); fi
+                done
+                if [ ${#picked[@]} -eq 0 ]; then
+                    echo "nothing selected."
+                else
+                    install_set "${picked[@]}" || true
+                fi
+                ;;
+            2)
+                install_set "${ZOOLANDER[@]}" || true
+                ;;
+            3)
+                install_set "${ZOOLANDER[@]}" "${CORE[@]}" "${SETTINGS[@]}" \
+                             "${EXTRAS[@]}" "${APPS_REST[@]}" || true
+                ;;
+            4)
+                if confirm "Install the otter greeter (display manager)?"; then
+                    install_set "${GREETER[@]}" || true
+                    if ! printf '%s\n' "${MISSING[@]}" | grep -qx otter-greeter; then
+                        greeter_setup
+                        greeter_notes
+                    fi
+                fi
+                ;;
+            l|L)
+                list_components
+                ;;
+            q|Q)
+                break
+                ;;
+            *)
+                echo "unknown choice."
+                ;;
+        esac
+        INSTALLED=()
+    done
+    echo
+    echo "done."
+}
+
+main "$@"
