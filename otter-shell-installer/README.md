@@ -29,9 +29,10 @@ Plus `l` to list found components and `q` to quit.
 By default it looks for tarballs in, in order:
 
 1. `./components` (a merged directory you can assemble yourself)
-2. `./output/components`
-3. `../otter-shell-build/output/components`
-4. `../zoolander-build/output/components`
+2. `/work/components` (where the native build scripts put them)
+3. `./output/components`
+4. `../otter-shell-build/output/components`
+5. `../zoolander-build/output/components`
 
 Run the build scripts first; components that were never built are reported
 and skipped (in choice 1 they show as "not built — skipping").

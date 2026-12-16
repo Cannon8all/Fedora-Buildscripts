@@ -1,24 +1,39 @@
-# otter-shell build (Fedora 45)
+# otter-shell build (native, Fedora 45)
 
 Builds the otr toolchain and the otter-shell desktop applications from source
-in a Fedora 45 container. The result is **one tarball per component** in
-`output/components/`, each a plain `usr/` (sometimes `etc/`) subtree that the
+directly on Fedora. The result is **one tarball per component** in
+`/work/components/`, each a plain `usr/` (sometimes `etc/`) subtree that the
 interactive installer (`../otter-shell-installer/install.sh`) extracts onto
-the system. No RPMs, no packaging — the same approach as `../zoolander-build`.
+the system. No RPMs, no containers, no packaging — the same approach as
+`../zoolander-build`.
 
 ## Usage
 
 ```sh
-./build.sh                 # build everything (long: ~58 app builds)
-IMAGE=fedora:46 ./build.sh # any glibc >= 2.44 release works
+sudo ./build.sh
 ```
 
-- `work/` — sources, caches, staged trees (container writes it as root;
-  clean with `podman run --rm -v "$PWD/work":/w fedora:45 rm -rf /w/src /w/stage /w/otr-out`)
-- `work/build.log` — full build log
-- `work/FAILED` — components that failed, if any (the build keeps going and
+Fedora 45 (x86_64) is required; see "Why Fedora 45" below. Set `WORK=/some/dir`
+to move the build tree elsewhere (default: `/work`). The build is long (~51
+app builds); pipe it to a log if you want one:
+
+```sh
+sudo ./build.sh 2>&1 | tee /work/build.log
+```
+
+Results (under `$WORK`, default `/work`):
+
+- `/work/components/` — `<name>.tar.gz` per component + `MANIFEST`
+- `/work/FAILED` — components that failed, if any (the build keeps going and
   still packs everything that succeeded)
-- `output/components/` — `<name>.tar.gz` per component + `MANIFEST`
+- `/work/src`, `/work/stage`, `/work/.cache` — sources, staged trees and the
+  download cache (kept between runs)
+
+To clean the build tree (sources and staged trees; the cache stays):
+
+```sh
+sudo rm -rf /work/src /work/stage /work/otr-out /work/boot-deb /work/components
+```
 
 ## Why Fedora 45
 
@@ -41,7 +56,7 @@ runtime.
 - **otter-shell-fonts** — the TTFs from the zenith repo.
 
 Repo versions come from the zenith clone's `pins.json` (train 0.13.0); every
-repo is cloned at its pinned `v<version>` tag as a sibling under `work/src`,
+repo is cloned at its pinned `v<version>` tag as a sibling under `/work/src`,
 because otr resolves dependencies by relative path (`../../<repo>/otr`).
 
 Per app, the recipe mirrors zenith's `debian/rules`: run the app's `deps`

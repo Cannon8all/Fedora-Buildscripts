@@ -60,6 +60,7 @@ if [ $# -ge 1 ] && [ "$1" != "--list" ] && [ -d "$1" ]; then
 else
     SEARCH_DIRS=(
         "$HERE/components"
+        "/work/components"
         "$HERE/output/components"
         "$HERE/../otter-shell-build/output/components"
         "$HERE/../zoolander-build/output/components"
