@@ -209,6 +209,25 @@ log "staging otter-shell-fonts"
 mkdir -p "$STAGE/otter-shell-fonts/usr/share/fonts/otter-shell"
 cp "$SRC/otter-zenith"/fonts/*.ttf "$STAGE/otter-shell-fonts/usr/share/fonts/otter-shell/"
 
+# --- 5b. ggml-vulkan shader-gen fixup --------------------------------------------
+# Fedora 45's glslc (spirv-tools 2026.4) spirv-opt mis-optimizes the cooperative
+# matrix 2 (_cm2) compute shaders that otter-assist / otter-vox / otter-transcribe
+# vendor from ggml and aborts their deps step with:
+#   shaderc: internal error: compilation succeeded but failed to optimize:
+#   Invalid capability operand: 5447
+# Upstream already skips spirv-opt (-O) for the cm1 / bf16 / rope / dot2 shader
+# families for the same class of spirv-opt bugs but forgets the _cm2 family.
+# Extend that guard so _cm2 shaders compile without -O (still valid SPIR-V, just
+# unoptimized). Idempotent: the sed anchor disappears once the file is patched.
+gen_files=$(find "$SRC" -path '*/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp' 2>/dev/null || true)
+if [ -n "$gen_files" ]; then
+    log "patching vendored ggml-vulkan shader generators (skip spirv-opt for _cm2)"
+    echo "$gen_files" | while read -r f; do
+        sed -i 's/if (!coopmat && name.find("bf16")/if (!coopmat \&\& name.find("_cm2") == std::string::npos \&\& name.find("bf16")/' "$f"
+        log "  patched: ${f#"$SRC"/}"
+    done
+fi
+
 # --- 6. deps steps ---------------------------------------------------------------
 # Zenith runs every deps step before any install, one at a time: several
 # apps share otter-lua's, otter-desktop's and otter-render's builds, and
