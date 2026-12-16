@@ -1,7 +1,10 @@
-# Otter-Shell Desktop for Fedora 45
+# Otter-Shell & Zoolander for Fedora 45
 
-Install scripts for the Otter-Shell desktop — the Zoolander screen plus
-the Otter-Shell apps. You need **Fedora 45** (64-bit).
+Install scripts for the Otter-Shell desktop — **otter-shell** is the shell
+(the desktop itself, with its apps and settings) and **zoolander** is the
+window manager underneath it. You need **Fedora 45** (64-bit).
+
+Made by the PikaOS Distro.
 
 ## How to use it
 
