@@ -30,16 +30,10 @@ After installing, log out and pick **zoolander** at the login screen.
 
 ## Good to know
 
-- **AI models** — the AI apps use their own model files, which you
-  download separately (they are big):
-  - **otter-assist** (chat): <https://huggingface.co/unsloth/LFM2.5-230M-GGUF>
-  - **otter-transcribe** (speech to text, ~255 MB):
-    <https://git.pika-os.com/api/v1/repos/otter-shell/otter-transcribe/raw/models/transcribe/tdt_ctc-110m-f16.gguf>
-  - **otter-vox** (text to speech, ~643 MB):
-    <https://git.pika-os.com/api/v1/repos/otter-shell/otter-vox/raw/models/audio8/audio8-q5_0.gguf>
-    (the source model: <https://huggingface.co/Audio8/Audio8-TTS-Preview-0.6b>)
-
-  The docs say where each file goes: <https://docs.otter-shell.org>.
+- **AI models** — the AI apps (otter-assist, otter-transcribe, otter-vox)
+  need their own model files. When you install one of them, the installer
+  offers to download the right model for you — just say yes and let it run
+  (they are big: 255 MB to 1.6 GB each).
 - A couple of apps can't be built on Fedora at all (they need pieces that
   only exist on Debian or NVIDIA systems): otter-browser and otter-rec.
   The installer skips them.

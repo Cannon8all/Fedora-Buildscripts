@@ -146,6 +146,50 @@ INSTALLED=()
 MISSING=()
 FAILED=()
 
+# --- AI model downloads --------------------------------------------------------
+# The AI apps need model files that are not part of the component tarballs.
+# After installing one of them, the installer offers to fetch the right
+# file. The destinations are where the built apps look for them.
+MODELS_DIR=/usr/share/otter-shell/models
+
+fetch_model() { # fetch_model <url> <destination> — downloads as root
+    local url=$1 dest=$2
+    $SUDO mkdir -p "$(dirname "$dest")"
+    if ! $SUDO curl -fL --progress-bar -o "$dest" "$url"; then
+        $SUDO rm -f "$dest"
+        echo "  download failed: $url" >&2
+        return 1
+    fi
+}
+
+offer_model() { # offer_model <component> — offer that app's model download
+    local app=$1 dest n=0 base
+    case "$app" in
+        otter-assist)
+            dest="$MODELS_DIR/assist/otter-assist-LFM2.5-2.6B-v2-userservice-IQ4_XS.gguf"
+            [ -f "$dest" ] && { echo "  model already present"; return 0; }
+            confirm "Download the assistant model now? (~1.6 GB — the public LFM2.5 2.6B; the fine-tuned original is not published)" || return 0
+            fetch_model "https://huggingface.co/LiquidAI/LFM2.5-2.6B-GGUF/resolve/main/LFM2.5-2.6B-Q4_0.gguf" "$dest"
+            ;;
+        otter-transcribe)
+            dest="$MODELS_DIR/transcribe/tdt_ctc-110m-f16.gguf"
+            [ -f "$dest" ] && { echo "  model already present"; return 0; }
+            confirm "Download the transcription model now? (~255 MB)" || return 0
+            fetch_model "https://git.pika-os.com/api/v1/repos/otter-shell/otter-transcribe/raw/models/transcribe/tdt_ctc-110m-f16.gguf" "$dest"
+            ;;
+        otter-vox)
+            base="https://git.pika-os.com/api/v1/repos/otter-shell/otter-vox/raw/models/audio8"
+            dest="$MODELS_DIR/vox/audio8/audio8-q5_0.gguf"
+            [ -f "$dest" ] && { echo "  model already present"; return 0; }
+            confirm "Download the speech model now? (~650 MB, plus two small voice files)" || return 0
+            for f in audio8-q5_0.gguf tokenizer.json audio8-en-calm.codes fer.codes; do
+                fetch_model "$base/$f" "$MODELS_DIR/vox/audio8/$f" || return 1
+            done
+            ;;
+        *) return 0 ;;
+    esac
+}
+
 # install_one <component> — never aborts the run on a bad tarball; the
 # failure is collected and reported in the summary.
 install_one() {
@@ -161,6 +205,10 @@ install_one() {
         # Record what went in, for reference.
         echo "$(date -Is) install $name $path" \
             | $SUDO tee -a /var/lib/otter-shell-installer.log >/dev/null
+        # AI apps need their model files too — offer to fetch them.
+        case "$name" in
+            otter-assist|otter-transcribe|otter-vox) offer_model "$name" || true ;;
+        esac
     else
         printf '  %sFAILED%s  %s: could not extract %s\n' \
             "$RED$BOLD" "$RST" "$name" "$path" >&2
