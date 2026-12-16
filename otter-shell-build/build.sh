@@ -219,6 +219,16 @@ cp "$SRC/otter-zenith"/fonts/*.ttf "$STAGE/otter-shell-fonts/usr/share/fonts/ott
 # families for the same class of spirv-opt bugs but forgets the _cm2 family.
 # Extend that guard so _cm2 shaders compile without -O (still valid SPIR-V, just
 # unoptimized). Idempotent: the sed anchor disappears once the file is patched.
+# otter-assist vendors llama.cpp as a git *submodule*, which the plain clone
+# above leaves empty; otr's deps step (section 6) would otherwise populate it
+# only after this fixup has run. Initialise every submodule now (shallow,
+# non-fatal) so the generator sources exist and get patched below.
+for repo in "$SRC"/*/; do
+    [ -f "${repo}.gitmodules" ] || continue
+    ( cd "$repo" && git submodule update --init --depth 1 ) 2>/dev/null \
+        || log "note: submodule init failed in $(basename "$repo"); deps step will retry"
+done
+
 gen_files=$(find "$SRC" -path '*/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp' 2>/dev/null || true)
 if [ -n "$gen_files" ]; then
     log "patching vendored ggml-vulkan shader generators (skip spirv-opt for _cm2)"
