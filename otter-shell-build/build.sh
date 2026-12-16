@@ -15,6 +15,12 @@
 # repo/version pins come from the zenith clone's pins.json (train 0.13.0).
 set -eu
 
+# Root check: the dnf step and the default $WORK (/work) both need root.
+if [ "$(id -u)" -ne 0 ]; then
+    echo "error: run this script with sudo (sudo bash $0)" >&2
+    exit 1
+fi
+
 # --- versions ---------------------------------------------------------------
 OTR_VERSION=0.2.8
 OTR_DEB=otr_0.2.8-101pika1_amd64_ac96bc48ca88f9a4.deb

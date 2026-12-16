@@ -10,6 +10,12 @@
 #   /work/.cache        otr/LLVM/mold/libc download cache, kept between runs
 set -eu
 
+# Root check: the dnf step and the default $WORK (/work) both need root.
+if [ "$(id -u)" -ne 0 ]; then
+    echo "error: run this script with sudo (sudo bash $0)" >&2
+    exit 1
+fi
+
 # --- versions ---------------------------------------------------------------
 OTR_VERSION=0.2.8
 ZOO_VERSION=0.1.67
