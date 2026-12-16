@@ -197,8 +197,20 @@ install -Dm644 "$Z/zoolander-portals.conf" \
     "$PREFIX/usr/share/xdg-desktop-portal/zoolander-portals.conf"
 # Found through the binary's prefix: /usr/bin/zoolander reads
 # /usr/share/zoolander/config.
+#
+# The starter profile alone binds no layout keys (Super+L layout cycling,
+# spatial arrows, the command sheet — docs/WINDOW-LAYOUTS.md). Those live in
+# the ferreo profile, which is the maintainer's own full setup: init.lua
+# requires monitors/env/exec/keybinds/windows, and keybinds.lua requires
+# layouts.lua + split_workspaces.lua. Install starter first, then ferreo on
+# top so the full-featured set wins; amd_vm.lua is a standalone alternative
+# entry point (it requires init itself), so it is deliberately skipped.
 install -d "$PREFIX/usr/share/zoolander/config"
 install -m644 "$Z"/config/starter/*.lua "$PREFIX/usr/share/zoolander/config/"
+for f in init.lua exec.lua keybinds.lua monitors.lua windows.lua \
+         env.lua layouts.lua split_workspaces.lua; do
+    install -m644 "$Z/config/ferreo/$f" "$PREFIX/usr/share/zoolander/config/"
+done
 install -d "$PREFIX/usr/share/zoolander/sounds"
 install -m644 "$Z"/share/zoolander/sounds/*.wav \
     "$PREFIX/usr/share/zoolander/sounds/"
