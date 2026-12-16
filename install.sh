@@ -130,6 +130,11 @@ list_components() {
     [ "$found" = 1 ] || echo "  (none found — run the build scripts first)"
 }
 
+if [ "${1:-}" = "--list" ]; then
+    list_components
+    exit 0
+fi
+
 # --- sudo handling ---------------------------------------------------------------
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then
