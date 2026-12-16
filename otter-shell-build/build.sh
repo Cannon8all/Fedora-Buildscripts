@@ -203,10 +203,18 @@ BOOT=$WORK/boot/otr/bin/otr
 
 # --- 4. build otr --------------------------------------------------------------
 log "building otr $OTR_VERSION from source (the long one)"
-(
-    cd "$SRC/otr"
-    "$BOOT" run build.otr -- install --out "$WORK/otr-out" --boot "$BOOT"
-)
+otr_build() {
+    (
+        cd "$SRC/otr"
+        "$BOOT" run build.otr -- install --out "$WORK/otr-out" --boot "$BOOT"
+    )
+}
+if ! otr_build; then
+    # bundle.sh pulls Debian packages from pika-os.com and snapshot.debian.org;
+    # those hosts hiccup now and then, and the retry usually rides it out.
+    log "otr build failed — retrying once (transient downloads are the usual cause)"
+    otr_build
+fi
 OTR=$WORK/otr-out/bin/otr
 export OTR
 [ -x "$OTR" ] || { echo "build: no compiler at $OTR" >&2; exit 1; }
