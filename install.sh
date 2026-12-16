@@ -1,10 +1,10 @@
 #! /bin/bash
 # Interactive installer for the otter-shell desktop stack.
 #
-# Installs prebuilt component tarballs (from ../otter-shell-build/output and
-# ../zoolander-build/output, or a directory you point it at) onto the system
+# Installs prebuilt component tarballs (from otter-shell-build/output and
+# zoolander-build/output, or a directory you point it at) onto the system
 # with sudo tar. When a tarball is missing, it offers to run the matching
-# build script (../zoolander-build/build.sh or ../otter-shell-build/build.sh)
+# build script (zoolander-build/build.sh or otter-shell-build/build.sh)
 # first and installs afterwards. Numbered choices:
 #
 #   1  Otter-Shell Core + Otter-Settings — asks y/n for every individual part
@@ -99,8 +99,8 @@ else
         "$HERE/components"
         "/work/components"
         "$HERE/output/components"
-        "$HERE/../otter-shell-build/output/components"
-        "$HERE/../zoolander-build/output/components"
+        "$HERE/otter-shell-build/output/components"
+        "$HERE/zoolander-build/output/components"
     )
 fi
 
@@ -191,8 +191,8 @@ check_build_host() {
 # Build script for a component, when its tarball has to be created.
 build_script_for() {
     case "$1" in
-        zoolander|zoolander-settings) printf '%s' "$HERE/../zoolander-build/build.sh" ;;
-        *)                            printf '%s' "$HERE/../otter-shell-build/build.sh" ;;
+        zoolander|zoolander-settings) printf '%s' "$HERE/zoolander-build/build.sh" ;;
+        *)                            printf '%s' "$HERE/otter-shell-build/build.sh" ;;
     esac
 }
 
