@@ -142,6 +142,10 @@ if [ "$(id -u)" -ne 0 ]; then
     SUDO="sudo"
 fi
 
+# Everything the installer does — builds and installs — is appended here so a
+# failed run can be diagnosed after the fact.
+INSTALL_LOG=/var/lib/otter-shell-installer.log
+
 INSTALLED=()
 MISSING=()
 FAILED=()
@@ -204,7 +208,7 @@ install_one() {
         INSTALLED+=("$name")
         # Record what went in, for reference.
         echo "$(date -Is) install $name $path" \
-            | $SUDO tee -a /var/lib/otter-shell-installer.log >/dev/null
+            | $SUDO tee -a "$INSTALL_LOG" >/dev/null
         # AI apps need their model files too — offer to fetch them.
         case "$name" in
             otter-assist|otter-transcribe|otter-vox) offer_model "$name" || true ;;
@@ -366,7 +370,15 @@ ensure_built() {
             return 1
         fi
         echo "running $s (this takes a while) ..."
-        $SUDO bash "$s" || { echo "error: $s failed" >&2; return 1; }
+        echo "$(date -Is) build start $s" | $SUDO tee -a "$INSTALL_LOG" >/dev/null
+        # tee keeps the full build output in the log; PIPESTATUS tells us how
+        # the build script itself did (the pipeline would otherwise report tee)
+        $SUDO bash "$s" 2>&1 | $SUDO tee -a "$INSTALL_LOG"
+        rc=${PIPESTATUS[0]}
+        if [ "$rc" -ne 0 ]; then
+            echo "error: $s failed (see $INSTALL_LOG)" >&2
+            return 1
+        fi
     done
     for n in "${missing[@]}"; do
         resolve "$n" >/dev/null 2>&1 || {
