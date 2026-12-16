@@ -33,12 +33,11 @@ Usage:
   ./install.sh <components-dir>   use one directory holding the tarballs
 
 Menu choices:
-  1  Otter Shell core + settings   asks y/n for every individual part
-  2  Zoolander + zoolander-settings
-  3  Full desktop                  everything above plus the other apps
-                                   and the AI extras (no display manager)
-  4  Otter greeter                 the display manager (optional)
-  l  list found components
+  1  Core + settings    choose the parts you want, one by one
+  2  Zoolander          desktop shell + zoolander-settings
+  3  Full desktop       everything except the display manager
+  4  Otter greeter      display manager (optional add-on)
+  l  show what is available
   q  quit
 
 Note: building missing components requires Fedora 45 or newer (the otr
@@ -48,6 +47,15 @@ EOF
 fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+
+# --- presentation ---------------------------------------------------------------
+# Colour only when stdout is a terminal; plain text when piped or redirected.
+if [ -t 1 ]; then
+    BOLD=$'\e[1m' DIM=$'\e[2m' CYAN=$'\e[36m' GREEN=$'\e[32m' \
+          YELLOW=$'\e[33m' RED=$'\e[31m' RST=$'\e[0m'
+else
+    BOLD='' DIM='' CYAN='' GREEN='' YELLOW='' RED='' RST=''
+fi
 
 # --- component groups (mirroring otter-zenith's metapackages) ----------------
 # Otter Shell core, from the otter-shell-core metapackage.
@@ -115,7 +123,7 @@ list_components() {
             name=$(basename "$f" .tar.gz)
             case "$seen" in *" $name "*) continue ;; esac
             seen+="$name "
-            printf '  %-28s %s\n' "$name" "$(du -h "$f" | cut -f1)"
+            printf '  %-28s %s%s%s\n' "$name" "$DIM" "$(du -h "$f" | cut -f1)" "$RST"
             found=1
         done
     done
@@ -149,7 +157,8 @@ install_one() {
         echo "$(date -Is) install $name $path" \
             | $SUDO tee -a /var/lib/otter-shell-installer.log >/dev/null
     else
-        echo "  FAILED  $name: could not extract $path" >&2
+        printf '  %sFAILED%s  %s: could not extract %s\n' \
+            "$RED$BOLD" "$RST" "$name" "$path" >&2
         FAILED+=("$name")
     fi
 }
@@ -240,13 +249,16 @@ install_set() { # install_set <name...> — with one confirmation
         resolve "$n" >/dev/null && install_one "$n"
     done
     echo
-    echo "installed ${#INSTALLED[@]} of ${#names[@]} component(s)"
+    printf '  %sinstalled %s of %s component(s)%s\n' \
+        "$GREEN$BOLD" "${#INSTALLED[@]}" "${#names[@]}" "$RST"
     if [ ${#FAILED[@]} -gt 0 ]; then
-        echo "failed:    ${FAILED[*]}  (see the error above)" >&2
+        printf '  %sfailed:%s   %s%s  (see the error above)%s\n' \
+            "$RED$BOLD" "$RST" "$RST" "${FAILED[*]}" "$RST" >&2
     fi
     if [ ${#MISSING[@]} -gt 0 ]; then
-        echo "missing:   ${MISSING[*]}  (no tarball found — rerun and choose" >&2
-        echo "          to build, or download the tarballs first)" >&2
+        printf '  %smissing:%s  %s%s  (no tarball found — rerun and choose to\n' \
+            "$YELLOW" "$RST" "$RST" "${MISSING[*]}" >&2
+        printf '           build, or download the tarballs first)%s\n' "$RST" >&2
     fi
     if [ ${#FAILED[@]} -eq 0 ] && [ ${#INSTALLED[@]} -gt 0 ]; then
         echo
@@ -304,28 +316,29 @@ EOF
 
 # --- menu ------------------------------------------------------------------------
 main() {
-    echo "otter-shell installer"
-    echo "component directories:"
+    local bar
+    bar=$(printf '%.0s─' $(seq 1 35))
+    printf '  %s%s%s\n' "$CYAN$BOLD" "╭$bar╮" "$RST"
+    printf '  %s%s%s\n' "$CYAN$BOLD" \
+        "$(printf '│%*s%s%*s│' 7 '' 'otter-shell installer' 7 '')" "$RST"
+    printf '  %s%s%s\n' "$CYAN$BOLD" "╰$bar╯" "$RST"
     for d in "${SEARCH_DIRS[@]}"; do
-        [ -d "$d" ] && echo "  $d"
+        [ -d "$d" ] && printf '  %s%s%s\n' "$DIM" "$d" "$RST"
     done
     echo
     while :; do
-        cat <<'EOF'
-Choose what to install:
+        cat <<EOF
+  ${BOLD}What do you want to install?${RST}
 
-  1) Otter Shell core + settings   (y/n for every individual part,
-                                    no display manager)
-  2) Zoolander + zoolander-settings
-  3) Full desktop                  (zoolander, zoolander-settings, core,
-                                    settings, the other apps and the extras —
-                                    everything except the display manager)
-  4) Otter greeter                 (the display manager, optional)
+   ${GREEN}${BOLD}1${RST}) ${BOLD}Core + settings${RST}    choose the parts you want, one by one
+   ${GREEN}${BOLD}2${RST}) ${BOLD}Zoolander${RST}          desktop shell + zoolander-settings
+   ${GREEN}${BOLD}3${RST}) ${BOLD}Full desktop${RST}       everything except the display manager
+   ${GREEN}${BOLD}4${RST}) ${BOLD}Otter greeter${RST}      display manager — optional add-on
 
-  l) List found components
-  q) Quit
+   ${DIM}l) show what is available      q) quit${RST}
+
 EOF
-        read -r -p "> " choice || break
+        read -r -p "  ${BOLD}>${RST} " choice || break
         case "$choice" in
             1)
                 echo
@@ -368,7 +381,7 @@ EOF
                 break
                 ;;
             *)
-                echo "unknown choice."
+                echo "  unknown choice — pick 1-4, l or q"
                 ;;
         esac
         INSTALLED=()
