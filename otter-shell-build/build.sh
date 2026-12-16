@@ -66,7 +66,7 @@ log "installing build tools"
 dnf install -y -q \
     git curl tar xz gzip zstd binutils findutils which file diffutils patch \
     gcc gcc-c++ make cmake ninja-build pkgconf-pkg-config python3 \
-    glslc glslang libzstd-devel \
+    glslc glslang spirv-headers-devel libzstd-devel \
     >/dev/null
 # Optional set: system libraries individual apps may link against. dnf fails
 # the whole transaction on one unknown name, so install these one at a time.
