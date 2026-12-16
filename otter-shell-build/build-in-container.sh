@@ -66,7 +66,7 @@ log "installing build tools"
 dnf install -y -q \
     git curl tar xz gzip zstd binutils findutils which file diffutils patch \
     gcc gcc-c++ make cmake ninja-build pkgconf-pkg-config python3 \
-    libzstd-devel \
+    glslc libzstd-devel \
     >/dev/null
 # Optional set: system libraries individual apps may link against. dnf fails
 # the whole transaction on one unknown name, so install these one at a time.
@@ -81,7 +81,7 @@ libxkbcommon-devel wayland-devel
 openssl-devel sqlite-devel libsecret-devel libsoup3-devel glib2-devel
 libssh-devel libmtp-devel libwebp-devel libjpeg-turbo-devel libpng-devel
 libtiff-devel libass-devel libheif-devel libavif-devel libjxl-devel LibRaw-devel
-libei-devel libva-devel enchant2-devel libarchive-devel
+libei-devel libeis-devel libva-devel enchant2-devel libarchive-devel
 alsa-lib-devel libsndfile-devel
 libavcodec-free-devel libavformat-free-devel libavutil-free-devel
 libswresample-free-devel libswscale-free-devel libavfilter-free-devel
