@@ -21,7 +21,7 @@ it). Type `l` to see what was found, `q` to quit.
 
 | Type | What it installs |
 |---|---|
-| `1` | Otter-Shell Core + Otter-Settings — asks about each part, one by one |
+| `1` | Otter-Shell Core + Otter-Settings — tick the parts you want, then enter |
 | `2` | Zoolander — the desktop and its settings |
 | `3` | Full desktop — everything, except the login screen |
 | `4` | Otter greeter — the login screen (optional) |

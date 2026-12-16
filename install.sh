@@ -7,8 +7,8 @@
 # build script (zoolander-build/build.sh or otter-shell-build/build.sh)
 # first and installs afterwards. Numbered choices:
 #
-#   1  Otter-Shell Core + Otter-Settings — asks y/n for every individual part
-#      (no display manager)
+#   1  Otter-Shell Core + Otter-Settings — checkbox list: space to choose,
+#      enter to install (no display manager)
 #   2  Zoolander + zoolander-settings
 #   3  Full desktop — everything above plus the other apps and the AI extras
 #      (still no display manager; that is choice 4)
@@ -33,7 +33,7 @@ Usage:
   ./install.sh <components-dir>   use one directory holding the tarballs
 
 Menu choices:
-  1  Otter-Shell Core + Otter-Settings  choose the parts you want, one by one
+  1  Otter-Shell Core + Otter-Settings  tick the parts you want, then enter
   2  Zoolander                          desktop shell + zoolander-settings
   3  Full desktop                       everything except the display manager
   4  Otter greeter                      display manager (optional add-on)
@@ -229,6 +229,58 @@ ask_part() { # ask_part <component> [n/total] -> exit 0 when the user says yes
     case "$ans" in [Yy]|[Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
 }
 
+# --- interactive multi-select -------------------------------------------------
+# select_items <item...>: a checkbox list. Arrows move, space toggles, enter
+# accepts (results land in SELECTED), q or Esc cancels. Returns 0 on accept,
+# 1 on cancel, and 2 when stdin is not a terminal — then the caller falls
+# back to the per-item y/n questions.
+SELECTED=()
+select_items() {
+    [ $# -gt 0 ] && [ -t 0 ] || return 2
+    local -a items=("$@") on
+    local i cur=0 key seq frame=$(( ${#items[@]} + 2 ))
+    for ((i = 0; i < ${#items[@]}; i++)); do on[i]=0; done
+    while :; do
+        # --- draw one frame
+        printf '  %sspace = choose, arrows = move, enter = ok%s\n' "$DIM" "$RST"
+        for ((i = 0; i < ${#items[@]}; i++)); do
+            if (( i == cur )); then
+                printf '  %s>%s ' "$CYAN$BOLD" "$RST"
+            else
+                printf '    '
+            fi
+            if (( on[i] )); then
+                printf '%s[x]%s ' "$GREEN$BOLD" "$RST"
+            else
+                printf '%s[ ]%s ' "$DIM" "$RST"
+            fi
+            printf '%s\n' "${items[i]}"
+        done
+        printf '  %sq = cancel%s' "$DIM" "$RST"
+        printf '\033[%dA\r' "$frame"
+        # --- wait for one key
+        IFS= read -rsn1 key || { printf '\n'; return 1; }
+        case "$key" in
+            " ") on[cur]=$(( 1 - on[cur] )) ;;
+            "")
+                # enter — step below the frame and report the picks
+                printf '\033[%dB\r' "$frame"
+                SELECTED=()
+                for ((i = 0; i < ${#items[@]}; i++)); do
+                    if (( on[i] )); then SELECTED+=("${items[i]}"); fi
+                done
+                return 0 ;;
+            $'\x1b')
+                IFS= read -rsn2 -t 0.5 seq || seq=""
+                case "$seq" in
+                    "[A") if (( cur > 0 )); then cur=$((cur - 1)); fi ;;
+                    "[B") if (( cur < ${#items[@]} - 1 )); then cur=$((cur + 1)); fi ;;
+                esac ;;
+            q|Q|$'\x03') printf '\n'; return 1 ;;
+        esac
+    done
+}
+
 # The build scripts are pinned to Fedora 45-era tooling (glibc 2.44); warn
 # early instead of failing deep inside a 30-minute build.
 check_build_host() {
@@ -390,7 +442,7 @@ EOF
         cat <<EOF
   ${BOLD}What do you want to install?${RST}
 
-   ${GREEN}${BOLD}1${RST}) ${BOLD}Otter-Shell Core + Otter-Settings${RST}   choose the parts you want, one by one
+   ${GREEN}${BOLD}1${RST}) ${BOLD}Otter-Shell Core + Otter-Settings${RST}   tick the parts you want, then enter
    ${GREEN}${BOLD}2${RST}) ${BOLD}Zoolander${RST}                           desktop shell + zoolander-settings
    ${GREEN}${BOLD}3${RST}) ${BOLD}Full desktop${RST}                        everything except the display manager
    ${GREEN}${BOLD}4${RST}) ${BOLD}Otter greeter${RST}                       display manager — optional add-on
@@ -402,17 +454,26 @@ EOF
         case "$choice" in
             1)
                 echo
-                echo "Otter-Shell Core + Otter-Settings — answer per part:"
-                local picked=() part i=0
+                local picked=() part i=0 rc=0
+                local parts=("${CORE[@]}" "${SETTINGS[@]}")
                 local total=$(( ${#CORE[@]} + ${#SETTINGS[@]} ))
-                for part in "${CORE[@]}" "${SETTINGS[@]}"; do
-                    i=$((i + 1))
-                    if ask_part "$part" "$i/$total"; then picked+=("$part"); fi
-                done
-                if [ ${#picked[@]} -eq 0 ]; then
-                    echo "nothing selected."
+                select_items "${parts[@]}" || rc=$?
+                if [ "$rc" -eq 0 ]; then
+                    picked=("${SELECTED[@]}")
+                elif [ "$rc" -eq 2 ]; then
+                    # not a terminal (piped input) — ask per part instead
+                    echo "Otter-Shell Core + Otter-Settings — answer per part:"
+                    for part in "${parts[@]}"; do
+                        i=$((i + 1))
+                        if ask_part "$part" "$i/$total"; then picked+=("$part"); fi
+                    done
                 else
+                    echo "cancelled — nothing selected."
+                fi
+                if [ ${#picked[@]} -gt 0 ]; then
                     ensure_built "${picked[@]}" && install_set "${picked[@]}" || true
+                else
+                    echo "nothing selected."
                 fi
                 ;;
             2)
