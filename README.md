@@ -1,28 +1,21 @@
 # Otter-Shell Desktop for Fedora 45
 
-Build and install scripts for the Otter-Shell desktop — the Zoolander
-screen plus the Otter-Shell apps. You need **Fedora 45** (64-bit).
+Install scripts for the Otter-Shell desktop — the Zoolander screen plus
+the Otter-Shell apps. You need **Fedora 45** (64-bit).
 
 ## How to use it
 
-**1. Build** the desktop (needs `sudo`; takes an hour or two the first
-time, because it downloads and compiles a lot):
-
-```sh
-sudo bash otter-shell-build/build.sh    # the Otter-Shell apps
-sudo bash zoolander-build/build.sh      # the Zoolander desktop
-```
-
-Everything gets saved in `/work/components/`.
-
-**2. Install** it:
+Run the installer:
 
 ```sh
 bash install.sh
 ```
 
-A menu appears — type the number of what you want. Type `l` to see what
-was found, `q` to quit.
+That's the only step. A menu appears — type the number of what you want.
+If something isn't built yet, the installer offers to build it for you
+(ask for `sudo`, then leave it running — the first build takes a while
+because it downloads and compiles the toolchain once; later builds reuse
+it). Type `l` to see what was found, `q` to quit.
 
 ## The menu
 
@@ -37,11 +30,11 @@ After installing, log out and pick **zoolander** at the login screen.
 
 ## Good to know
 
-- Missing something? The installer offers to build it for you.
-- The AI apps (otter-assist, otter-transcribe, otter-vox) need their AI
-  models downloaded separately — they are big files.
-- A few apps can't be built on Fedora at all (they need pieces that only
-  exist on Debian or NVIDIA systems): otter-browser, otter-pkg,
-  otter-first-setup, otter-welcome, otter-kernel-manager,
-  otter-device-manager and otter-rec. The scripts skip them.
+- **AI models** — the AI apps (otter-assist, otter-transcribe, otter-vox)
+  use their own model files, which are downloaded separately — they are
+  big. The details are in the docs:
+  <https://docs.otter-shell.org/apps/otter-assist>.
+- A couple of apps can't be built on Fedora at all (they need pieces that
+  only exist on Debian or NVIDIA systems): otter-browser and otter-rec.
+  The installer skips them.
 - More detail: the README inside each build folder.

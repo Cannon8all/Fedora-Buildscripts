@@ -23,11 +23,13 @@ Want the files somewhere else? Use `WORK=/some/dir sudo -E bash build.sh`.
 ## What is left out (on purpose)
 
 - **otter-browser** — its engine takes hours to build; not included here.
-- **otter-pkg, otter-first-setup, otter-welcome, otter-kernel-manager,
-  otter-device-manager** — they only work on Debian.
 - **otter-rec** — needs NVIDIA's tools, which Fedora doesn't have.
 - **AI models** — the AI apps (otter-assist, otter-transcribe, otter-vox)
-  need their model files downloaded separately. They are large.
+  need their model files downloaded separately; they are big. Details:
+  <https://docs.otter-shell.org/apps/otter-assist>.
+
+The otr toolchain is built once in `/work/otr-out` and shared — the
+zoolander build script reuses it instead of building it again.
 
 Fedora 45 is required — the toolchain these are written in needs its
 newer C library, which Fedora 43/44 don't have yet.

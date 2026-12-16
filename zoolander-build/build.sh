@@ -33,14 +33,20 @@ SETTINGS_DEPS="otter-geo=0.13.45 otter-utils=0.13.61 otter-conf=0.13.73 \
 WORK=${WORK:-/work}
 SRC=$WORK/src
 PREFIX=$WORK/prefix
+
+# Same CPU level as the otter-shell build, and like it the toolchain built
+# here is shared ($WORK/otr-out) — keep both sides consistent.
+export OTR_CPU=baseline
 CACHE=$WORK/cache
 # otr keeps its compiler and download caches under $HOME.
 export HOME=$WORK
 
 log() { printf '\n==> %s\n' "$*"; }
 
-# --- 0. clean previous results, keep the download cache ---------------------
-rm -rf "$SRC" "$PREFIX" "$WORK/otr-out" "$WORK/boot-deb"
+# --- 0. clean previous results, keep the download cache -----------------------
+# Sources and the otr toolchain ($WORK/otr-out) are kept on purpose: both
+# build scripts share them, and the otr section below reuses or rebuilds it.
+rm -rf "$PREFIX"
 mkdir -p "$SRC" "$PREFIX" "$CACHE"
 
 # --- 1. tools ----------------------------------------------------------------
@@ -120,11 +126,23 @@ BOOT=$WORK/boot/otr/bin/otr
 # install stages a complete toolchain in --out: mold, the bundled LLVM 23.1.3,
 # TPDE and the C libraries beside bin/otr. The boot compiler builds stage 1,
 # which then rebuilds itself; downloads are checksum-pinned in $HOME/.cache/otr.
-log "building otr $OTR_VERSION from source (the long one)"
-(
-    cd "$SRC/otr"
-    "$BOOT" run build.otr -- install --out "$WORK/otr-out" --boot "$BOOT"
-)
+# otr is built once and shared with the other build script (both use
+# $WORK/otr-out). The stamp records what produced it; a matching stamp means
+# skip. Delete $WORK/otr-out to force a rebuild.
+OTR_STAMP_VALUE="$OTR_VERSION-$(uname -m)"
+OTR_STAMP="$WORK/otr-out/.built-by"
+if [ -x "$WORK/otr-out/bin/otr" ] \
+   && [ "$(cat "$OTR_STAMP" 2>/dev/null)" = "$OTR_STAMP_VALUE" ]; then
+    log "otr $OTR_VERSION already built — reusing $WORK/otr-out"
+else
+    rm -rf "$WORK/otr-out" "$WORK/boot-deb"
+    log "building otr $OTR_VERSION from source (the long one — once; later builds reuse it)"
+    (
+        cd "$SRC/otr"
+        "$BOOT" run build.otr -- install --out "$WORK/otr-out" --boot "$BOOT"
+    )
+    echo "$OTR_STAMP_VALUE" > "$OTR_STAMP"
+fi
 OTR=$WORK/otr-out/bin/otr
 [ -x "$OTR" ] || { echo "build: no compiler at $OTR" >&2; exit 1; }
 

@@ -9,7 +9,9 @@ your Fedora machine.
 sudo bash build.sh
 ```
 
-About 15 minutes once the toolchain has been downloaded.
+About 15 minutes once the toolchain has been downloaded. The otr
+toolchain is built once in `/work/otr-out` and shared — if the
+otter-shell build already made it, this script reuses it.
 
 ## What you get
 

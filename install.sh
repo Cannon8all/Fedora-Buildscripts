@@ -212,7 +212,7 @@ ensure_built() {
     [ ${#missing[@]} -eq 0 ] && return 0
     echo
     echo "No tarballs found yet for: ${missing[*]}"
-    confirm "Run the build script(s) now to create them?" || return 1
+    confirm "Build them now? (the first build also builds the otr toolchain — later builds reuse it)" || return 1
     check_build_host
     for n in "${missing[@]}"; do
         s=$(build_script_for "$n")
@@ -331,6 +331,13 @@ main() {
         [ -d "$d" ] && printf '  %s%s%s\n' "$DIM" "$d" "$RST"
     done
     echo
+    cat <<EOF
+  ${YELLOW}Note:${RST} on the first build the ${BOLD}otr${RST} toolchain is
+  ${YELLOW}downloaded and built first${RST} — it takes a while. That happens
+  automatically before any other build step, and later
+  builds reuse it instead of doing it again.
+
+EOF
     while :; do
         cat <<EOF
   ${BOLD}What do you want to install?${RST}

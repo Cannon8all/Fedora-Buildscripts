@@ -63,8 +63,10 @@ export OTR_CPU=baseline
 
 log() { printf '\n==> %s\n' "$*"; }
 
-# --- 0. clean previous results, keep the download cache ---------------------
-rm -rf "$SRC" "$STAGE" "$WORK/otr-out" "$WORK/boot-deb" "$COMPONENTS" "$WORK/FAILED" "$WORK/CLONE_FAILED"
+# --- 0. clean previous results, keep the download cache -----------------------
+# Sources and the otr toolchain ($WORK/otr-out) are kept on purpose: both
+# build scripts share them, and the otr section below reuses or rebuilds it.
+rm -rf "$STAGE" "$WORK/FAILED" "$WORK/CLONE_FAILED"
 mkdir -p "$SRC" "$STAGE" "$COMPONENTS" "$CACHE"
 
 # --- 1. tools ----------------------------------------------------------------
@@ -202,18 +204,30 @@ fi
 BOOT=$WORK/boot/otr/bin/otr
 
 # --- 4. build otr --------------------------------------------------------------
-log "building otr $OTR_VERSION from source (the long one)"
-otr_build() {
-    (
-        cd "$SRC/otr"
-        "$BOOT" run build.otr -- install --out "$WORK/otr-out" --boot "$BOOT"
-    )
-}
-if ! otr_build; then
-    # bundle.sh pulls Debian packages from pika-os.com and snapshot.debian.org;
-    # those hosts hiccup now and then, and the retry usually rides it out.
-    log "otr build failed — retrying once (transient downloads are the usual cause)"
-    otr_build
+# otr is built once and shared with the other build script (both use
+# $WORK/otr-out). The stamp records what produced it; a matching stamp means
+# skip. Delete $WORK/otr-out to force a rebuild.
+OTR_STAMP_VALUE="$OTR_VERSION-$(uname -m)"
+OTR_STAMP="$WORK/otr-out/.built-by"
+if [ -x "$WORK/otr-out/bin/otr" ] \
+   && [ "$(cat "$OTR_STAMP" 2>/dev/null)" = "$OTR_STAMP_VALUE" ]; then
+    log "otr $OTR_VERSION already built — reusing $WORK/otr-out"
+else
+    rm -rf "$WORK/otr-out" "$WORK/boot-deb"
+    log "building otr $OTR_VERSION from source (the long one — once; later builds reuse it)"
+    otr_build() {
+        (
+            cd "$SRC/otr"
+            "$BOOT" run build.otr -- install --out "$WORK/otr-out" --boot "$BOOT"
+        )
+    }
+    if ! otr_build; then
+        # bundle.sh pulls Debian packages from pika-os.com and snapshot.debian.org;
+        # those hosts hiccup now and then, and the retry usually rides it out.
+        log "otr build failed — retrying once (transient downloads are the usual cause)"
+        otr_build
+    fi
+    echo "$OTR_STAMP_VALUE" > "$OTR_STAMP"
 fi
 OTR=$WORK/otr-out/bin/otr
 export OTR
