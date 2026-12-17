@@ -7,8 +7,9 @@
 # build script (zoolander-build/build.sh or otter-shell-build/build.sh)
 # first and installs afterwards. Numbered choices:
 #
-#   1  Otter-Shell Core + Otter-Settings — checkbox list: space to choose,
-#      enter to install (no display manager)
+#   1  Choose components — full checkbox list of every component (over
+#      fifty): space to choose, enter to install (no display manager unless
+#      you tick the greeter yourself)
 #   2  Zoolander + zoolander-settings
 #   3  Full desktop — everything above plus the other apps and the AI extras
 #      (still no display manager; that is choice 4)
@@ -33,7 +34,7 @@ Usage:
   ./install.sh <components-dir>   use one directory holding the tarballs
 
 Menu choices:
-  1  Otter-Shell Core + Otter-Settings  tick the parts you want, then enter
+  1  Choose components                  full list, tick what you want
   2  Zoolander                          desktop shell + zoolander-settings
   3  Full desktop                       everything except the display manager
   4  Otter greeter                      display manager (optional add-on)
@@ -234,7 +235,7 @@ ask_part() { # ask_part <component> [n/total] -> exit 0 when the user says yes
 }
 
 # --- interactive multi-select -------------------------------------------------
-# select_items <item...>: a checkbox list that fits the terminal — the list
+# select_items <item...>: a checkbox list that fills the terminal — the list
 # scrolls when there are more items than fit on screen. Arrows (or PgUp/PgDn)
 # move, space toggles, enter accepts (results land in SELECTED), q cancels.
 # Returns 0 on accept, 1 on cancel, and 2 when stdin is not a terminal —
@@ -243,25 +244,27 @@ SELECTED=()
 select_items() {
     [ $# -gt 0 ] && [ -t 0 ] || return 2
     local -a items=("$@") on
-    local i n=${#items[@]} cur=0 top=0 key seq c term_h term_w name_w name hint sz
-    local page_rows frame total_pages
+    local i n=${#items[@]} cur=0 top=0 key seq c term_h term_w name_w hint sz
+    local page_rows lines_drawn total_pages
     for ((i = 0; i < n; i++)); do on[i]=0; done
-    total_pages=1
+    # The frame owns the whole screen: clear first and pin the frame to the
+    # top. Drawing it wherever the cursor happened to sit made every redraw
+    # that reached the bottom edge scroll the screen — that was the smearing.
+    printf '\033[2J\033[H'
     while :; do
-        # --- re-measure the screen every frame: a resize mid-session (or a
-        # stale stty answer) is what let frames wrap and smear over the menu.
+        # --- re-measure the screen every frame so a mid-session resize
+        # just re-fits instead of wrapping lines out of shape
         sz=$(stty size 2>/dev/null)
         if [[ $sz =~ ^[0-9]+\ +[0-9]+$ ]]; then
             term_h=${sz%% *}; term_w=${sz##* }
         else
             term_h=24; term_w=80
         fi
-        page_rows=$(( term_h - 3 ))
+        page_rows=$(( term_h - 2 ))
         (( page_rows < 1 )) && page_rows=1
         (( page_rows > n )) && page_rows=$n
-        frame=$(( page_rows + 2 ))        # hint row + item rows + footer row
-        # every line stays at least one column short of the edge — a line
-        # that would wrap desynchronises the whole frame
+        lines_drawn=$(( page_rows + 1 ))    # title row + item rows
+        # keep every line a column short of the edge so nothing can wrap
         name_w=$(( term_w - 9 ))
         (( name_w < 1 )) && name_w=1
         total_pages=$(( (n + page_rows - 1) / page_rows ))
@@ -271,9 +274,8 @@ select_items() {
         elif (( cur >= top + page_rows )); then
             top=$(( cur - page_rows + 1 ))
         fi
-        # --- draw one frame; every row is erased first, so leftovers from
-        # an earlier wider frame (or the menu above) cannot bleed through
-        hint="  space = choose, arrows/PgUp/PgDn = move, enter = ok  [$(( top / page_rows + 1 ))/$total_pages]"
+        # --- draw one frame; every row is erased before it is drawn
+        hint="  space=toggle  up/down=move  PgUp/PgDn=page  enter=ok  q=cancel  [$(( top / page_rows + 1 ))/$total_pages]"
         printf '\r\033[K%s\n' "${hint:0:$(( term_w - 1 ))}"
         for ((i = 0; i < page_rows; i++)); do
             local idx=$(( top + i ))
@@ -289,21 +291,21 @@ select_items() {
                 else
                     printf '%s[ ]%s ' "$DIM" "$RST"
                 fi
-                name=${items[idx]}
-                printf '%s\n' "${name:0:$name_w}"
+                printf '%s\n' "${items[idx]:0:$name_w}"
             else
                 printf '\n'   # padding keeps the frame height constant
             fi
         done
-        printf '  %sq = cancel%s' "$DIM" "$RST"
-        printf '\033[%dA\r' "$frame"
+        # park the cursor back on the title row; the next frame redraws over
+        # the same rows, so the screen never scrolls
+        printf '\033[%dA\r' "$lines_drawn"
         # --- wait for one key
-        IFS= read -rsn1 key || { printf '\n'; return 1; }
+        IFS= read -rsn1 key || { printf '\033[%dB\r' "$lines_drawn"; printf '\n'; return 1; }
         case "$key" in
             " ") on[cur]=$(( 1 - on[cur] )) ;;
             "")
                 # enter — step below the frame and report the picks
-                printf '\033[%dB\r' "$frame"
+                printf '\033[%dB\r' "$lines_drawn"
                 SELECTED=()
                 for ((i = 0; i < n; i++)); do
                     if (( on[i] )); then SELECTED+=("${items[i]}"); fi
@@ -331,7 +333,7 @@ select_items() {
                     "[5~") cur=$(( cur - page_rows )); if (( cur < 0 )); then cur=0; fi ;;
                     "[6~") cur=$(( cur + page_rows )); if (( cur > n - 1 )); then cur=$(( n - 1 )); fi ;;
                 esac ;;
-            q|Q|$'\x03') printf '\n'; return 1 ;;
+            q|Q|$'\x03') printf '\033[%dB\r' "$lines_drawn"; printf '\n'; return 1 ;;
         esac
     done
 }
@@ -506,7 +508,7 @@ EOF
         cat <<EOF
   ${BOLD}What do you want to install?${RST}
 
-   ${GREEN}${BOLD}1${RST}) ${BOLD}Otter-Shell Core + Otter-Settings${RST}   tick the parts you want, then enter
+   ${GREEN}${BOLD}1${RST}) ${BOLD}Choose components${RST}                    full list — tick what you want, then enter
    ${GREEN}${BOLD}2${RST}) ${BOLD}Zoolander${RST}                           desktop shell + zoolander-settings
    ${GREEN}${BOLD}3${RST}) ${BOLD}Full desktop${RST}                        everything except the display manager
    ${GREEN}${BOLD}4${RST}) ${BOLD}Otter greeter${RST}                       display manager — optional add-on
@@ -519,14 +521,15 @@ EOF
             1)
                 echo
                 local picked=() part i=0 rc=0
-                local parts=("${CORE[@]}" "${SETTINGS[@]}")
-                local total=$(( ${#CORE[@]} + ${#SETTINGS[@]} ))
+                local parts=("${CORE[@]}" "${SETTINGS[@]}" "${APPS_REST[@]}"
+                              "${EXTRAS[@]}" "${GREETER[@]}" "${ZOOLANDER[@]}")
+                local total=${#parts[@]}
                 select_items "${parts[@]}" || rc=$?
                 if [ "$rc" -eq 0 ]; then
                     picked=("${SELECTED[@]}")
                 elif [ "$rc" -eq 2 ]; then
                     # not a terminal (piped input) — ask per part instead
-                    echo "Otter-Shell Core + Otter-Settings — answer per part:"
+                    echo "Choose components — answer per part:"
                     for part in "${parts[@]}"; do
                         i=$((i + 1))
                         if ask_part "$part" "$i/$total"; then picked+=("$part"); fi
