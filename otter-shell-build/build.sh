@@ -46,7 +46,7 @@ otter-keyring-gui otter-lock otter-idle otter-nightlight otter-monitor
 otter-term otter-jade otter-screenshot otter-clicker otter-shot otter-cal
 otter-calc otter-clip otter-emoji otter-note otter-pick otter-timer
 otter-weather otter-transcribe otter-vox otter-groove otter-music otter-video
-otter-image-viewer otter-edit otter-layouts otter-appstream otter-installer
+otter-image-viewer otter-edit otter-layouts otter-appstream
 otter-greeter otter-bluetooth-plugin otter-shell-plugins otter-plugin-factory
 "
 

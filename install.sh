@@ -85,7 +85,7 @@ APPS_REST=(
     otter-monitor otter-jade otter-clicker otter-shot otter-cal otter-calc
     otter-emoji otter-note otter-pick otter-timer otter-nightlight otter-music
     otter-video otter-image-viewer otter-edit otter-layouts otter-groove
-    otter-appstream otter-installer otter-shell-plugins
+    otter-appstream otter-shell-plugins
     otter-plugin-factory otter-bluetooth-plugin
 )
 GREETER=(otter-greeter)
@@ -492,9 +492,9 @@ main() {
     bar=$(printf '%.0s─' $(seq 1 35))
     printf '  %s%s%s\n' "$CYAN$BOLD" "╭$bar╮" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" \
-        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17f' 1 '')" "$RST"
+        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17g' 1 '')" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" "╰$bar╯" "$RST"
-    printf '  %s%s%s\n' "$DIM" "build 2026-12-17f — reworded the first menu description" "$RST"
+    printf '  %s%s%s\n' "$DIM" "build 2026-12-17g — dropped otter-installer from list and build" "$RST"
     for d in "${SEARCH_DIRS[@]}"; do
         [ -d "$d" ] && printf '  %s%s%s\n' "$DIM" "$d" "$RST"
     done
