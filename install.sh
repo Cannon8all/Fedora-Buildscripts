@@ -7,7 +7,7 @@
 # build script (zoolander-build/build.sh or otter-shell-build/build.sh)
 # first and installs afterwards. Numbered choices:
 #
-#   1  Choose components — checkbox list of the otter-shell apps and the
+#   1  Choose otter-shell components — checkbox list of the otter-shell apps and the
 #      settings app (zoolander and the greeter are choices 2 and 4, not in
 #      this list)
 #   2  Zoolander + zoolander-settings
@@ -34,7 +34,7 @@ Usage:
   ./install.sh <components-dir>   use one directory holding the tarballs
 
 Menu choices:
-  1  Choose components                  full list, tick what you want
+  1  Choose otter-shell components      tick what you want with space, then enter
   2  Zoolander                          desktop shell + zoolander-settings
   3  Full desktop                       everything except the display manager
   4  Otter greeter                      display manager (optional add-on)
@@ -492,9 +492,9 @@ main() {
     bar=$(printf '%.0s─' $(seq 1 35))
     printf '  %s%s%s\n' "$CYAN$BOLD" "╭$bar╮" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" \
-        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17c' 1 '')" "$RST"
+        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17d' 1 '')" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" "╰$bar╯" "$RST"
-    printf '  %s%s%s\n' "$DIM" "build 2026-12-17c — component list without zoolander and greeter" "$RST"
+    printf '  %s%s%s\n' "$DIM" "build 2026-12-17d — renamed the component picker entry" "$RST"
     for d in "${SEARCH_DIRS[@]}"; do
         [ -d "$d" ] && printf '  %s%s%s\n' "$DIM" "$d" "$RST"
     done
@@ -510,7 +510,7 @@ EOF
         cat <<EOF
   ${BOLD}What do you want to install?${RST}
 
-   ${GREEN}${BOLD}1${RST}) ${BOLD}Choose components${RST}                    full list — tick what you want, then enter
+   ${GREEN}${BOLD}1${RST}) ${BOLD}Choose otter-shell components${RST}         tick what parts you want for the otter-shell with space, then press enter
    ${GREEN}${BOLD}2${RST}) ${BOLD}Zoolander${RST}                           desktop shell + zoolander-settings
    ${GREEN}${BOLD}3${RST}) ${BOLD}Full desktop${RST}                        everything except the display manager
    ${GREEN}${BOLD}4${RST}) ${BOLD}Otter greeter${RST}                       display manager — optional add-on
@@ -533,7 +533,7 @@ EOF
                     picked=("${SELECTED[@]}")
                 elif [ "$rc" -eq 2 ]; then
                     # not a terminal (piped input) — ask per part instead
-                    echo "Choose components — answer per part:"
+                    echo "Choose otter-shell components — answer per part:"
                     for part in "${parts[@]}"; do
                         i=$((i + 1))
                         if ask_part "$part" "$i/$total"; then picked+=("$part"); fi
