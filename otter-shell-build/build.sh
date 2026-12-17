@@ -203,6 +203,20 @@ if [ ! -x "$WORK/boot/otr/bin/otr" ]; then
 fi
 BOOT=$WORK/boot/otr/bin/otr
 
+# On hosts with glibc < 2.44 the boot deb's bundled LLVMgold.so fails to load:
+# it references cosh/sinh tagged GLIBC_2.44, and mold then aborts with
+# "could not open plugin file" during the stage-1 link. tools/llvm/bundle.sh
+# is standalone and builds that plugin against the same pinned LLVM 23.1.3
+# release the bootstrap itself downloads, so rebuild it here and swap it into
+# the boot tree. The readelf guard makes this a no-op on F45+, and once the
+# swap has happened the check skips on later runs.
+GOLD="$WORK/boot/otr/lib/otr/llvm/lib/LLVMgold.so"
+if [ -f "$GOLD" ] && readelf -V "$GOLD" | grep -q "GLIBC_2\.44"; then
+    log "boot LLVMgold.so needs GLIBC_2.44 — rebuilding it against this host's glibc"
+    sh "$SRC/otr/tools/llvm/bundle.sh" "$WORK/boot-llvm-fix"
+    cp "$WORK/boot-llvm-fix/lib/LLVMgold.so" "$GOLD"
+fi
+
 # --- 4. build otr --------------------------------------------------------------
 # otr is built once and shared with the other build script (both use
 # $WORK/otr-out). The stamp records what produced it; a matching stamp means
