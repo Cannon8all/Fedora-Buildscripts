@@ -245,7 +245,7 @@ select_items() {
     [ $# -gt 0 ] && [ -t 0 ] || return 2
     local -a items=("$@") on
     local i n=${#items[@]} cur=0 top=0 key seq c term_h term_w name_w hint sz
-    local page_rows lines_drawn total_pages
+    local page_rows lines_drawn
     for ((i = 0; i < n; i++)); do on[i]=0; done
     # The frame owns the whole screen: clear first and pin the frame to the
     # top. Drawing it wherever the cursor happened to sit made every redraw
@@ -267,7 +267,6 @@ select_items() {
         # keep every line a column short of the edge so nothing can wrap
         name_w=$(( term_w - 9 ))
         (( name_w < 1 )) && name_w=1
-        total_pages=$(( (n + page_rows - 1) / page_rows ))
         # --- keep the cursor visible; scroll the window when needed
         if (( cur < top )); then
             top=$cur
@@ -275,7 +274,7 @@ select_items() {
             top=$(( cur - page_rows + 1 ))
         fi
         # --- draw one frame; every row is erased before it is drawn
-        hint="  space=toggle  up/down=move  PgUp/PgDn=page  enter=ok  q=cancel  [$(( top / page_rows + 1 ))/$total_pages]"
+        hint="  space=toggle  up/down=scroll  enter=ok  q=cancel  [$(( cur + 1 ))/$n]"
         printf '\r\033[K%s\n' "${hint:0:$(( term_w - 1 ))}"
         for ((i = 0; i < page_rows; i++)); do
             local idx=$(( top + i ))
@@ -328,8 +327,10 @@ select_items() {
                     seq="$seq$c"
                 fi
                 case "$seq" in
-                    "[A") if (( cur > 0 )); then cur=$((cur - 1)); fi ;;
-                    "[B") if (( cur < n - 1 )); then cur=$((cur + 1)); fi ;;
+                    # arrows in both normal ("[A"/"[B") and application mode
+                    # ("OA"/"OB") encodings — some terminals send the latter
+                    "[A"|OA) if (( cur > 0 )); then cur=$((cur - 1)); fi ;;
+                    "[B"|OB) if (( cur < n - 1 )); then cur=$((cur + 1)); fi ;;
                     "[5~") cur=$(( cur - page_rows )); if (( cur < 0 )); then cur=0; fi ;;
                     "[6~") cur=$(( cur + page_rows )); if (( cur > n - 1 )); then cur=$(( n - 1 )); fi ;;
                 esac ;;
