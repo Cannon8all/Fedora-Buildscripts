@@ -492,9 +492,9 @@ main() {
     bar=$(printf '%.0s─' $(seq 1 35))
     printf '  %s%s%s\n' "$CYAN$BOLD" "╭$bar╮" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" \
-        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17d' 1 '')" "$RST"
+        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17e' 1 '')" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" "╰$bar╯" "$RST"
-    printf '  %s%s%s\n' "$DIM" "build 2026-12-17d — renamed the component picker entry" "$RST"
+    printf '  %s%s%s\n' "$DIM" "build 2026-12-17e — aligned the menu columns" "$RST"
     for d in "${SEARCH_DIRS[@]}"; do
         [ -d "$d" ] && printf '  %s%s%s\n' "$DIM" "$d" "$RST"
     done
@@ -507,17 +507,23 @@ main() {
 
 EOF
     while :; do
-        cat <<EOF
-  ${BOLD}What do you want to install?${RST}
-
-   ${GREEN}${BOLD}1${RST}) ${BOLD}Choose otter-shell components${RST}         tick what parts you want for the otter-shell with space, then press enter
-   ${GREEN}${BOLD}2${RST}) ${BOLD}Zoolander${RST}                           desktop shell + zoolander-settings
-   ${GREEN}${BOLD}3${RST}) ${BOLD}Full desktop${RST}                        everything except the display manager
-   ${GREEN}${BOLD}4${RST}) ${BOLD}Otter greeter${RST}                       display manager — optional add-on
-
-   ${DIM}l) show what is available      q) quit${RST}
-
-EOF
+        # choices: number, label, blurb — labels are padded to one column so
+        # every blurb starts at the same place whatever the label length
+        printf '\n  %sWhat do you want to install?%s\n\n' "$BOLD" "$RST"
+        local -a c_labels=("Choose otter-shell components" "Zoolander" "Full desktop" "Otter greeter")
+        local -a c_blurbs=("tick what parts you want for the otter-shell with space, then press enter"
+                           "desktop shell + zoolander-settings"
+                           "everything except the display manager"
+                           "display manager — optional add-on")
+        local ci
+        for ci in 0 1 2 3; do
+            local pad
+            pad=$(printf '%*s' "$(( 31 - ${#c_labels[ci]} ))" '')
+            printf '   %s%s%s) %s%s%s  %s\n' \
+                "$GREEN$BOLD" "$(( ci + 1 ))" "$RST" \
+                "$BOLD${c_labels[ci]}$RST" "$pad" "" "${c_blurbs[ci]}"
+        done
+        printf '\n   %sl) show what is available      q) quit%s\n\n' "$DIM" "$RST"
         read -r -p "  ${BOLD}>${RST} " choice || break
         case "$choice" in
             1)
