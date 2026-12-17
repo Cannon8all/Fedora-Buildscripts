@@ -243,33 +243,41 @@ SELECTED=()
 select_items() {
     [ $# -gt 0 ] && [ -t 0 ] || return 2
     local -a items=("$@") on
-    local i n=${#items[@]} cur=0 top=0 key seq c term_h term_w name_w name
+    local i n=${#items[@]} cur=0 top=0 key seq c term_h term_w name_w name hint sz
     local page_rows frame total_pages
     for ((i = 0; i < n; i++)); do on[i]=0; done
-    # --- fit to the terminal: keep the frame strictly inside the screen so
-    # the cursor never triggers scrolling, which would smear the redraws.
-    term_h=$(stty size 2>/dev/null | cut -d' ' -f1); term_h=${term_h:-24}
-    term_w=$(stty size 2>/dev/null | cut -d' ' -f2); term_w=${term_w:-80}
-    page_rows=$(( term_h - 3 ))
-    (( page_rows < 1 )) && page_rows=1
-    (( page_rows > n )) && page_rows=$n
-    frame=$(( page_rows + 2 ))            # hint row + item rows + footer row
-    # names long enough to wrap would break the redraw — clip them instead
-    name_w=$(( term_w - 8 ))
-    (( name_w < 8 )) && name_w=8
-    total_pages=$(( (n + page_rows - 1) / page_rows ))
+    total_pages=1
     while :; do
+        # --- re-measure the screen every frame: a resize mid-session (or a
+        # stale stty answer) is what let frames wrap and smear over the menu.
+        sz=$(stty size 2>/dev/null)
+        if [[ $sz =~ ^[0-9]+\ +[0-9]+$ ]]; then
+            term_h=${sz%% *}; term_w=${sz##* }
+        else
+            term_h=24; term_w=80
+        fi
+        page_rows=$(( term_h - 3 ))
+        (( page_rows < 1 )) && page_rows=1
+        (( page_rows > n )) && page_rows=$n
+        frame=$(( page_rows + 2 ))        # hint row + item rows + footer row
+        # every line stays at least one column short of the edge — a line
+        # that would wrap desynchronises the whole frame
+        name_w=$(( term_w - 9 ))
+        (( name_w < 1 )) && name_w=1
+        total_pages=$(( (n + page_rows - 1) / page_rows ))
         # --- keep the cursor visible; scroll the window when needed
         if (( cur < top )); then
             top=$cur
         elif (( cur >= top + page_rows )); then
             top=$(( cur - page_rows + 1 ))
         fi
-        # --- draw one frame
-        printf '  %sspace = choose, arrows/PgUp/PgDn = move, enter = ok  [%d/%d]%s\n' \
-            "$DIM" $(( top / page_rows + 1 )) "$total_pages" "$RST"
+        # --- draw one frame; every row is erased first, so leftovers from
+        # an earlier wider frame (or the menu above) cannot bleed through
+        hint="  space = choose, arrows/PgUp/PgDn = move, enter = ok  [$(( top / page_rows + 1 ))/$total_pages]"
+        printf '\r\033[K%s\n' "${hint:0:$(( term_w - 1 ))}"
         for ((i = 0; i < page_rows; i++)); do
             local idx=$(( top + i ))
+            printf '\r\033[K'
             if (( idx < n )); then
                 if (( idx == cur )); then
                     printf '  %s>%s ' "$CYAN$BOLD" "$RST"
@@ -328,15 +336,16 @@ select_items() {
     done
 }
 
-# The build scripts are pinned to Fedora 45-era tooling (glibc 2.44); warn
-# early instead of failing deep inside a 30-minute build.
+# Fedora 44 and newer are supported: on glibc < 2.44 (F44/Nobara) the build
+# scripts rebuild the boot LLVMgold.so against the host glibc. Warn only for
+# anything older, where the build is not expected to work.
 check_build_host() {
     if [ -r /etc/os-release ] \
-       && ! grep -Eq '^VERSION_ID="?(4[5-9]|[5-9][0-9])' /etc/os-release; then
+       && ! grep -Eq '^VERSION_ID="?(4[4-9]|[5-9][0-9])' /etc/os-release; then
         echo
-        echo "warning: the build scripts are written for Fedora 45 or newer" >&2
-        echo "warning: (the otr toolchain needs glibc 2.44); the build will" >&2
-        echo "warning: probably fail on this system." >&2
+        echo "warning: the build scripts are written for Fedora 44 or newer" >&2
+        echo "warning: (the otr toolchain is built for recent glibc); the build" >&2
+        echo "warning: is not expected to work on this system." >&2
     fi
 }
 
