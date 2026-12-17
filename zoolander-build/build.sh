@@ -122,16 +122,23 @@ if [ ! -x "$WORK/boot/otr/bin/otr" ]; then
 fi
 BOOT=$WORK/boot/otr/bin/otr
 
-# On hosts with glibc < 2.44 the boot deb's bundled LLVMgold.so fails to load:
-# it references cosh/sinh tagged GLIBC_2.44, and mold then aborts with
-# "could not open plugin file" during the stage-1 link. tools/llvm/bundle.sh
-# is standalone and builds that plugin against the same pinned LLVM 23.1.3
-# release the bootstrap itself downloads, so rebuild it here and swap it into
-# the boot tree. The readelf guard makes this a no-op on F45+, and once the
-# swap has happened the check skips on later runs.
+# The boot deb's bundled LLVMgold.so references cosh/sinh tagged GLIBC_2.44
+# (it was built on glibc 2.44). On hosts whose glibc provides that version
+# node — Fedora 45+ — mold loads it and everything works. On older hosts
+# (Fedora 44 / Nobara, glibc 2.43) mold aborts the stage-1 link with
+# "could not open plugin file". tools/llvm/bundle.sh is standalone and
+# builds that plugin against the same pinned LLVM 23.1.3 release the
+# bootstrap itself downloads, so when the host lacks GLIBC_2.44 rebuild the
+# plugin locally and swap it into the boot tree. The rebuilt plugin links
+# against the host glibc and works on both old and new systems; on F45+ this
+# block is skipped entirely, and once the swap has happened the check skips
+# on later runs.
 GOLD="$WORK/boot/otr/lib/otr/llvm/lib/LLVMgold.so"
-if [ -f "$GOLD" ] && readelf -V "$GOLD" | grep -q "GLIBC_2\.44"; then
-    log "boot LLVMgold.so needs GLIBC_2.44 — rebuilding it against this host's glibc"
+LIBM=$(find /lib64 /usr/lib64 -name libm.so.6 2>/dev/null | head -1)
+if [ -f "$GOLD" ] \
+   && readelf -V "$GOLD" 2>/dev/null | grep -q "GLIBC_2\.44" \
+   && ! readelf -V "$LIBM" 2>/dev/null | grep -q "GLIBC_2\.44"; then
+    log "host glibc lacks GLIBC_2.44 — rebuilding the boot LLVMgold.so for it"
     sh "$SRC/otr/tools/llvm/bundle.sh" "$WORK/boot-llvm-fix"
     cp "$WORK/boot-llvm-fix/lib/LLVMgold.so" "$GOLD"
 fi
