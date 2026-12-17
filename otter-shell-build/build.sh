@@ -23,10 +23,14 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # --- versions ---------------------------------------------------------------
-OTR_VERSION=0.2.8
+# All overridable from the environment — the installer's update option uses
+# this to move the stack to a newer train: OTR_VERSION, ZOO_VERSION.
+OTR_VERSION=${OTR_VERSION:-0.2.8}
+# The boot .deb stays pinned to the published 0.2.8 toolchain build whatever
+# OTR_VERSION says — it only has to be new enough to build the source otr.
 OTR_DEB=otr_0.2.8-101pika1_amd64_ac96bc48ca88f9a4.deb
 OTR_DEB_URL="https://ppa.pika-os.com/pool/o/otr/$OTR_DEB"
-ZOO_VERSION=0.1.67          # zoolander/zooland, sibling insurance for the apps
+ZOO_VERSION=${ZOO_VERSION:-0.1.67}   # zoolander/zooland, sibling insurance for the apps
 ZENITH_REPO=otter-shell/otter-zenith
 
 # The apps to build: otter-zenith's OTR_PACKAGES minus
@@ -46,7 +50,7 @@ otter-keyring-gui otter-lock otter-idle otter-nightlight otter-monitor
 otter-term otter-jade otter-screenshot otter-clicker otter-shot otter-cal
 otter-calc otter-clip otter-emoji otter-note otter-pick otter-timer
 otter-weather otter-transcribe otter-vox otter-groove otter-music otter-video
-otter-image-viewer otter-edit otter-layouts otter-appstream
+otter-image-viewer otter-edit otter-layouts otter-appstream otter-installer
 otter-greeter otter-bluetooth-plugin otter-shell-plugins otter-plugin-factory
 "
 
@@ -134,12 +138,22 @@ export PATH="$WORK/zig:$PATH"
 # otr resolves package dependencies by relative path (../../<repo>/otr), so
 # every repo lands as a sibling of the ones that depend on it, under /work/src.
 clone() { # <gitea-path> <ref> <dest> — never fatal; records CLONE_FAILED
-    [ -d "$3/.git" ] && return 0
+    if [ -d "$3/.git" ]; then
+        # Reuse the clone only when it already sits at the wanted ref — a
+        # different one (an update moved the pins) means re-clone at the tag.
+        if [ "$(cat "$3/.cloned-at" 2>/dev/null)" = "$2" ]; then
+            return 0
+        fi
+        log "note: re-cloning $(basename "$3") at $2 (was $(cat "$3/.cloned-at" 2>/dev/null))"
+        rm -rf "$3"
+    fi
     if git clone -q --depth 1 -b "$2" "https://git.pika-os.com/$1.git" "$3" 2>/dev/null; then
+        printf '%s\n' "$2" > "$3/.cloned-at"
         return 0
     fi
     log "warning: no tag '$2' for $1, falling back to the default branch"
     if git clone -q --depth 1 "https://git.pika-os.com/$1.git" "$3" 2>/dev/null; then
+        printf 'default-branch\n' > "$3/.cloned-at"
         return 0
     fi
     log "CLONE FAILED: $1 (missing or private?)"
@@ -149,6 +163,8 @@ clone() { # <gitea-path> <ref> <dest> — never fatal; records CLONE_FAILED
 }
 
 log "cloning the zenith packaging repo (pins + fonts)"
+# zenith carries the train — always take a fresh copy so pins.json is current.
+rm -rf "$SRC/otter-zenith"
 clone "$ZENITH_REPO" main "$SRC/otter-zenith"
 
 # Clone every pinned repo at its pinned tag. pins.json holds {"packages":
@@ -349,7 +365,7 @@ log "checking results"
 BINFAIL=0
 for f in "$STAGE"/*/usr/bin/*; do
     [ -f "$f" ] || continue
-    file "$f" | grep -q ELF || { echo "check: $f is not an ELF binary" >&2; BINFAIL=1; }
+    file -L "$f" | grep -q ELF || { echo "check: $f is not an ELF binary" >&2; BINFAIL=1; }
     missing=$(ldd "$f" 2>/dev/null | grep "not found" || true)
     if [ -n "$missing" ]; then
         echo "check: $f has unresolved libraries:" >&2
@@ -373,6 +389,32 @@ for d in "$STAGE"/*/; do
     printf '%-28s %8s  %4s files\n' "$pkg" "$size" "$files" >> "$COMPONENTS/MANIFEST"
 done
 cat "$COMPONENTS/MANIFEST"
+
+# Version sidecar: name=version per tarball, written next to them so the
+# installer can record what it installed and the update check can compare it
+# against the train. Merged into any existing versions file — zoolander-build
+# writes its own entries (zoolander, zoolander-settings, ...) into the same
+# file; only the entries this run produced are replaced.
+log "writing component versions"
+V="$COMPONENTS/versions"
+VNEW=$(mktemp "$COMPONENTS/.versions.new.XXXXXX")
+: > "$VNEW"
+for d in "$STAGE"/*/; do
+    pkg=$(basename "$d")
+    [ -f "$COMPONENTS/$pkg.tar.gz" ] || continue
+    case "$pkg" in
+        otter-shell-fonts) ver=zenith ;;   # staged from the zenith clone, not versioned
+        *) ver=$(awk -v p="$pkg" '$1 == p {print $2}' "$WORK/clone-list.txt" | head -1) ;;
+    esac
+    printf '%s=%s\n' "$pkg" "${ver:-unknown}" >> "$VNEW"
+done
+printf 'otr=%s\n' "$OTR_VERSION" >> "$VNEW"
+VMERGE=$(mktemp "$COMPONENTS/.versions.merge.XXXXXX")
+touch "$V"
+awk -F= 'NR == FNR { drop[$1] = 1; next } !($1 in drop)' \
+    <(cut -d= -f1 "$VNEW") "$V" > "$VMERGE"
+cat "$VNEW" "$VMERGE" > "$V"
+rm -f "$VNEW" "$VMERGE"
 
 # Make the results world-readable.
 chmod -R a+rX "$WORK" 2>/dev/null || true

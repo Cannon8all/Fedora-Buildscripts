@@ -16,7 +16,8 @@ otter-shell build already made it, this script reuses it.
 ## What you get
 
 - `/work/components/zoolander.tar.gz` and `zoolander-settings.tar.gz` —
-  the installer (`../install.sh`) reads these.
+  the installer (`../install.sh`) reads these. `/work/components/versions`
+  records their versions next to them.
 - `/work/zoolander-stack-fc45-x86_64.tar.gz` — the whole desktop in one
   file. Install it with:
 

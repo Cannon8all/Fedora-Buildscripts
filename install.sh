@@ -14,10 +14,13 @@
 #   3  Full desktop — everything above plus the other apps and the AI extras
 #      (still no display manager; that is choice 4)
 #   4  Otter greeter — the display manager, installed as an optional extra
+#   5  Update — check what is installed against the current train, then
+#      rebuild and reinstall what moved
 #
 # Usage:
 #   ./install.sh                 interactive menu
 #   ./install.sh --list          show which components were found
+#   ./install.sh --update-check  compare installed vs train, report, change nothing
 #   ./install.sh --help          usage
 #   ./install.sh <components-dir>   use one directory holding the tarballs
 set -eu
@@ -30,6 +33,9 @@ prebuilt component tarballs, or builds them on the spot when missing.
 Usage:
   ./install.sh                    interactive menu
   ./install.sh --list             show which components were found
+  ./install.sh --update-check     compare installed vs the current train
+                                  (exits 0 when up to date, 1 when updates
+                                  are available, 2 on error — changes nothing)
   ./install.sh --help             this help
   ./install.sh <components-dir>   use one directory holding the tarballs
 
@@ -38,6 +44,8 @@ Menu choices:
   2  Zoolander                          desktop shell + zoolander-settings
   3  Full desktop                       everything except the display manager
   4  Otter greeter                      display manager (optional add-on)
+  5  Update                             check the train, rebuild and reinstall
+                                        what you have installed
   l  show what is available
   q  quit
 
@@ -145,11 +153,46 @@ fi
 
 # Everything the installer does — builds and installs — is appended here so a
 # failed run can be diagnosed after the fact.
-INSTALL_LOG=/var/lib/otter-shell-installer.log
+INSTALL_LOG=${OTTER_INSTALL_LOG:-/var/lib/otter-shell-installer.log}
 
 INSTALLED=()
 MISSING=()
 FAILED=()
+
+# --- installed-state ---------------------------------------------------------------
+# Every successful install records name=version into the state DB, so the
+# update option (menu 5 / --update-check) can compare what is on the system
+# against the current train. Versions come from the `versions` sidecar the
+# build scripts write next to the tarballs; installs from before that show
+# up as "unknown". The DB is world-readable so the check needs no root.
+STATE_DIR=${OTTER_STATE_DIR:-/var/lib/otter-shell-installer}
+STATE_DB=$STATE_DIR/installed
+
+# component_version <name> — the version listed for <name> in the versions
+# sidecar of whichever search dir has one, else "unknown".
+component_version() {
+    local d v=""
+    for d in "${SEARCH_DIRS[@]}"; do
+        [ -f "$d/versions" ] || continue
+        v=$(awk -F= -v n="$1" '$1 == n {print $2; exit}' "$d/versions")
+        [ -n "$v" ] && break
+    done
+    printf '%s' "${v:-unknown}"
+}
+
+# record_installed <name> <version> — idempotent upsert into the state DB.
+record_installed() {
+    local name=$1 ver=$2 tmp
+    $SUDO mkdir -p "$STATE_DIR"
+    $SUDO touch "$STATE_DB"
+    tmp=$($SUDO mktemp "$STATE_DIR/.installed.XXXXXX") || return 1
+    {
+        awk -F= -v n="$name" '$1 != n' "$STATE_DB" 2>/dev/null || true
+        printf '%s=%s\n' "$name" "$ver"
+    } | $SUDO tee "$tmp" >/dev/null
+    $SUDO mv "$tmp" "$STATE_DB"
+    $SUDO chmod 0644 "$STATE_DB"
+}
 
 # --- AI model downloads --------------------------------------------------------
 # The AI apps need model files that are not part of the component tarballs.
@@ -210,6 +253,8 @@ install_one() {
         # Record what went in, for reference.
         echo "$(date -Is) install $name $path" \
             | $SUDO tee -a "$INSTALL_LOG" >/dev/null
+        # Remember the version for the update check (menu 5).
+        record_installed "$name" "$(component_version "$name")" || true
         # AI apps need their model files too — offer to fetch them.
         case "$name" in
             otter-assist|otter-transcribe|otter-vox) offer_model "$name" || true ;;
@@ -381,16 +426,12 @@ ensure_built() {
             echo "error: build script not found: $s" >&2
             return 1
         fi
-        echo "running $s (this takes a while) ..."
-        echo "$(date -Is) build start $s" | $SUDO tee -a "$INSTALL_LOG" >/dev/null
-        # tee keeps the full build output in the log; PIPESTATUS tells us how
-        # the build script itself did (the pipeline would otherwise report tee)
-        $SUDO bash "$s" 2>&1 | $SUDO tee -a "$INSTALL_LOG"
-        rc=${PIPESTATUS[0]}
-        if [ "$rc" -ne 0 ]; then
+        # run_build_logged keeps the full build output in the log; its return
+        # code is the build script's own (PIPESTATUS-based, not tee's).
+        run_build_logged "$s" || {
             echo "error: $s failed (see $INSTALL_LOG)" >&2
             return 1
-        fi
+        }
     done
     for n in "${missing[@]}"; do
         resolve "$n" >/dev/null 2>&1 || {
@@ -420,6 +461,10 @@ install_set() { # install_set <name...> — with one confirmation
     for n in "${names[@]}"; do
         resolve "$n" >/dev/null && install_one "$n"
     done
+    # otter-lock needs a PAM service file that upstream does not ship
+    if printf '%s\n' "${INSTALLED[@]}" | grep -qx otter-lock; then
+        lock_pam_setup
+    fi
     echo
     printf '  %sinstalled %s of %s component(s)%s\n' \
         "$GREEN$BOLD" "${#INSTALLED[@]}" "${#names[@]}" "$RST"
@@ -473,6 +518,27 @@ greeter_setup() {
         2>/dev/null || true
 }
 
+# --- otter-lock PAM service ----------------------------------------------------
+# Upstream (git.pika-os.com/otter-shell/otter-lock) ships no PAM service file:
+# pam_start("otter-lock") then falls back to /etc/pam.d/other, a deny stack,
+# so every password is rejected and the lockscreen can never be unlocked.
+# Field-verified fix, same include pattern as the greeter's shipped data/pam
+# files. Only written when missing — never overwrites a local one.
+lock_pam_setup() {
+    [ -e /etc/pam.d/otter-lock ] && return 0
+    $SUDO tee /etc/pam.d/otter-lock >/dev/null <<'EOF'
+#%PAM-1.0
+# otter-lock: session lockscreen unlock.
+auth       include      system-auth
+account    include      system-auth
+password   include      system-auth
+session    include      system-auth
+EOF
+    echo "$(date -Is) install /etc/pam.d/otter-lock" \
+        | $SUDO tee -a "$INSTALL_LOG" >/dev/null
+    echo "  wrote /etc/pam.d/otter-lock (PAM service for otter-lock)"
+}
+
 greeter_notes() {
     cat <<'EOF'
 
@@ -486,15 +552,380 @@ fprintd. The greeter runs the zoolander session for the logged-in user.
 EOF
 }
 
+# --- update: compare installed vs train, rebuild, reinstall -------------------------
+# Policy: follow the curated train. zenith's pins.json (fetched fresh on every
+# check) is the source of truth for the otter components and zoolander-settings.
+# The zoolander/zooland repos are not curated by zenith, so their own newest
+# release tag is the reference for those. The check itself changes nothing — it
+# just compares what is recorded as installed against the train and prints a
+# report. The apply step re-runs the build scripts (which re-fetch and re-clone
+# whatever moved) and reinstalls everything recorded.
+
+GITEA_API=${OTTER_GITEA_API:-https://git.pika-os.com/api/v1}
+ZENITH_PATH=otter-shell/otter-zenith
+
+# Results of the last successful update_check.
+UPDATE_ROWS=()          # "name<TAB>installed<TAB>target<TAB>verdict"
+UPDATE_TRAIN=""
+UPDATE_ZOO_LATEST=""
+UPDATE_OTR_LATEST=""
+UPDATE_OTR_BUILT=""
+UPDATE_BEHIND=0
+UPDATE_UNKNOWN=0
+UPDATE_WARNINGS=()
+
+update_need_tools() {
+    command -v curl >/dev/null 2>&1 \
+        || { echo "error: the update check needs curl" >&2; return 1; }
+    command -v python3 >/dev/null 2>&1 \
+        || { echo "error: the update check needs python3" >&2; return 1; }
+}
+
+# update_fetch_pins <outfile> — zenith's pins.json, validated, or nothing.
+update_fetch_pins() {
+    local out=$1
+    if ! curl -sfL --max-time 30 "$GITEA_API/repos/$ZENITH_PATH/raw/pins.json" -o "$out" \
+       || ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$out" 2>/dev/null; then
+        # The contents endpoint is the fallback (it base64-encodes the file).
+        curl -sfL --max-time 30 "$GITEA_API/repos/$ZENITH_PATH/contents/pins.json" 2>/dev/null \
+            | python3 -c 'import base64,json,sys
+try:
+    sys.stdout.write(base64.b64decode(json.load(sys.stdin)["content"]).decode())
+except Exception:
+    sys.exit(1)' > "$out" 2>/dev/null
+    fi
+    python3 - "$out" <<'PYEOF' 2>/dev/null
+import json, sys
+d = json.load(open(sys.argv[1]))
+pkgs = d.get("packages")
+assert isinstance(pkgs, dict) and pkgs, "pins.json has no packages"
+PYEOF
+}
+
+# update_latest_tag <gitea-path> — the newest version tag (v stripped), else nothing.
+update_latest_tag() {
+    local path=$1 page=1 body names n_tags
+    names=$(mktemp) || return 1
+    while [ "$page" -le 5 ]; do
+        body=$(mktemp) || { rm -f "$names"; return 1; }
+        curl -sfL --max-time 30 \
+            "$GITEA_API/repos/$path/tags?per_page=100&page=$page" -o "$body" || break
+        python3 - "$body" >> "$names" <<'PYEOF' 2>/dev/null || true
+import json, sys
+try:
+    for t in json.load(open(sys.argv[1])):
+        n = str(t.get("name", ""))
+        if n[:1] == "v" and n[1:2].isdigit():
+            print(n[1:])
+except Exception:
+    pass
+PYEOF
+        # Fewer than a full page means every tag has been seen.
+        n_tags=$(python3 -c 'import json,sys
+try:
+    print(len(json.load(open(sys.argv[1]))))
+except Exception:
+    print(0)' "$body" 2>/dev/null) || n_tags=0
+        rm -f "$body"
+        [ "$n_tags" -lt 100 ] && break
+        page=$(( page + 1 ))
+    done
+    rm -f "$body" 2>/dev/null || true
+    sort -V "$names" | tail -1
+    rm -f "$names"
+}
+
+# update_pin <pins-file> <repo> — the pinned version, or nothing.
+update_pin() {
+    python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1]))["packages"].get(sys.argv[2], ""))
+except Exception:
+    pass' "$1" "$2"
+}
+
+# ver_lt <A> <B> — true (0) when A < B, compared as versions.
+ver_lt() {
+    [ "$1" = "$2" ] && return 1
+    [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]
+}
+
+# update_installed_names — one recorded name per line.
+update_installed_names() {
+    [ -s "$STATE_DB" ] && awk -F= '{print $1}' "$STATE_DB" | sort -u
+    return 0
+}
+
+# update_installed_ver <name> — recorded version, else "unknown".
+update_installed_ver() {
+    local v=""
+    if [ -s "$STATE_DB" ]; then
+        v=$(awk -F= -v n="$1" '$1 == n {print $2; exit}' "$STATE_DB")
+    fi
+    printf '%s' "${v:-unknown}"
+}
+
+update_check() {
+    local dir pins names n inst target verdict d
+    UPDATE_ROWS=(); UPDATE_BEHIND=0; UPDATE_UNKNOWN=0; UPDATE_WARNINGS=()
+    dir=$(mktemp -d) || return 1
+    pins=$dir/pins.json
+    if ! update_fetch_pins "$pins"; then
+        echo "error: could not fetch the current train (zenith pins.json) — check the network" >&2
+        rm -rf "$dir"
+        return 1
+    fi
+    UPDATE_TRAIN=$(python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1])).get("train", ""))
+except Exception:
+    pass' "$pins")
+    UPDATE_ZOO_LATEST=$(update_latest_tag otter-shell/zoolander)
+    UPDATE_OTR_LATEST=$(update_latest_tag general-packages/otr)
+    [ -n "$UPDATE_ZOO_LATEST" ] \
+        || UPDATE_WARNINGS+=("could not determine the latest zoolander release")
+    [ -n "$UPDATE_OTR_LATEST" ] \
+        || UPDATE_WARNINGS+=("could not determine the latest otr release")
+    # otr version from the most recent build, for the toolchain note.
+    for d in "${SEARCH_DIRS[@]}"; do
+        [ -f "$d/versions" ] || continue
+        UPDATE_OTR_BUILT=$(awk -F= '$1 == "otr" {print $2; exit}' "$d/versions")
+        [ -n "$UPDATE_OTR_BUILT" ] && break
+    done
+    names=$(update_installed_names)
+    [ -n "$names" ] || { rm -rf "$dir"; return 0; }
+    while IFS= read -r n; do
+        [ -n "$n" ] || continue
+        inst=$(update_installed_ver "$n")
+        case "$n" in
+            zoolander|zooland) target=${UPDATE_ZOO_LATEST:-} ;;
+            otter-shell-fonts) target=zenith ;;
+            *)                 target=$(update_pin "$pins" "$n") ;;
+        esac
+        if [ -z "$target" ]; then
+            verdict=unpinned
+        elif [ "$inst" = "unknown" ]; then
+            verdict=unknown
+            UPDATE_UNKNOWN=$(( UPDATE_UNKNOWN + 1 ))
+        elif [ "$inst" = "$target" ]; then
+            verdict=up-to-date
+        elif ver_lt "$inst" "$target"; then
+            verdict=behind
+            UPDATE_BEHIND=$(( UPDATE_BEHIND + 1 ))
+        else
+            verdict=ahead
+        fi
+        UPDATE_ROWS+=("$(printf '%s\t%s\t%s\t%s' "$n" "$inst" "${target:--}" "$verdict")")
+    done <<< "$names"
+    rm -rf "$dir"
+    return 0
+}
+
+update_report() {
+    local row name inst target verdict color w
+    echo
+    printf '  %sUpdate check%s\n' "$BOLD" "$RST"
+    printf '  current train:      %s\n' "${UPDATE_TRAIN:-unknown}"
+    printf '  zoolander latest:   %s\n' "${UPDATE_ZOO_LATEST:-unknown}"
+    printf '  otr toolchain:      built %s, upstream latest %s\n' \
+        "${UPDATE_OTR_BUILT:-unknown}" "${UPDATE_OTR_LATEST:-unknown}"
+    for w in "${UPDATE_WARNINGS[@]+"${UPDATE_WARNINGS[@]}"}"; do
+        printf '  %swarning:%s %s\n' "$YELLOW" "$RST" "$w"
+    done
+    if [ ${#UPDATE_ROWS[@]} -eq 0 ]; then
+        echo
+        echo "  No installed components are recorded yet — this system was set up"
+        echo "  before version tracking started. Install through the menu from now"
+        echo "  on and everything will be recorded and comparable."
+        return 0
+    fi
+    echo
+    printf '  %-26s %-11s %-11s %s\n' "COMPONENT" "INSTALLED" "TRAIN" "STATE"
+    printf '  %-26s %-11s %-11s %s\n' \
+        "------------------------" "-----------" "-----------" "-----"
+    for row in "${UPDATE_ROWS[@]}"; do
+        IFS=$'\t' read -r name inst target verdict <<< "$row"
+        case "$verdict" in
+            behind)     color=$YELLOW ;;
+            unknown)    color=$CYAN ;;
+            up-to-date) color=$GREEN ;;
+            *)          color=$DIM ;;
+        esac
+        printf '  %-26s %-11s %-11s %s%s%s\n' \
+            "$name" "$inst" "$target" "$color" "$verdict" "$RST"
+    done
+    echo
+    printf '  %s behind the train, %s not version-recorded\n' \
+        "$UPDATE_BEHIND" "$UPDATE_UNKNOWN"
+    printf '  %s(not version-recorded = installed before tracking; a train\n' "$DIM"
+    printf '   update will sync them too)%s\n' "$RST"
+    return 0
+}
+
+# run_build_logged <script> [ENV=val...] — run a build script under sudo,
+# full output into $INSTALL_LOG, the script's exit code as the return code.
+run_build_logged() {
+    local s=$1; shift
+    echo "running $s $* (this takes a while) ..."
+    echo "$(date -Is) build start $s $*" | $SUDO tee -a "$INSTALL_LOG" >/dev/null
+    local rc
+    if [ "$#" -gt 0 ]; then
+        $SUDO env "$@" bash "$s" 2>&1 | $SUDO tee -a "$INSTALL_LOG"
+    else
+        $SUDO bash "$s" 2>&1 | $SUDO tee -a "$INSTALL_LOG"
+    fi
+    rc=${PIPESTATUS[0]}
+    echo "$(date -Is) build end $s rc=$rc" | $SUDO tee -a "$INSTALL_LOG" >/dev/null
+    return "$rc"
+}
+
+update_apply() {
+    # Rebuild with the current train, then reinstall everything recorded.
+    local names n d x y dup
+    names=$(update_installed_names)
+    if [ -z "$names" ]; then
+        echo "error: nothing is recorded as installed — use the menu first" >&2
+        return 1
+    fi
+    # Rebuild only the sides that actually have something to update —
+    # incremental: an up-to-date component never triggers a build.
+    local need_otter=0 need_zoo=0
+    local row rn verdict
+    for row in "${UPDATE_ROWS[@]}"; do
+        IFS=$'\t' read -r rn _ _ verdict <<< "$row"
+        case "$verdict" in
+            behind|unknown)
+                case "$rn" in
+                    zoolander|zooland|zoolander-settings) need_zoo=1 ;;
+                    *)                                    need_otter=1 ;;
+                esac ;;
+        esac
+    done
+
+    # Fetch the train once more so the build inputs match what was reported.
+    local pins dir
+    dir=$(mktemp -d) || return 1
+    pins=$dir/pins.json
+    if ! update_fetch_pins "$pins"; then
+        echo "error: could not fetch the current train — aborting before any build" >&2
+        rm -rf "$dir"
+        return 1
+    fi
+
+    if [ "$need_otter" = 1 ]; then
+        echo
+        echo "Rebuilding the otter components (otr is reused unless its version changed) ..."
+        if ! run_build_logged "$HERE/otter-shell-build/build.sh"; then
+            rm -rf "$dir"
+            echo "error: the otter build failed — nothing was reinstalled (see $INSTALL_LOG)" >&2
+            return 1
+        fi
+    fi
+    if [ "$need_zoo" = 1 ]; then
+        # zenith does not curate zoolander/zooland: their own latest release
+        # tag is the reference. zoolander-settings and its dependency closure
+        # follow the zenith pins.
+        local -a zoo_env=()
+        local zs deps="" r ver
+        [ -n "$UPDATE_ZOO_LATEST" ] && zoo_env+=(ZOO_VERSION="$UPDATE_ZOO_LATEST")
+        zs=$(update_pin "$pins" zoolander-settings)
+        [ -n "$zs" ] && zoo_env+=(ZS_VERSION="$zs")
+        for r in otter-geo otter-utils otter-conf otter-theme otter-render \
+                 otter-wayland otter-ui otter-desktop; do
+            ver=$(update_pin "$pins" "$r")
+            [ -n "$ver" ] && deps+="$r=$ver "
+        done
+        [ -n "$deps" ] && zoo_env+=(SETTINGS_DEPS="${deps% }")
+        echo
+        echo "Rebuilding zoolander (${UPDATE_ZOO_LATEST:-script default}) ..."
+        if ! run_build_logged "$HERE/zoolander-build/build.sh" \
+                ${zoo_env[@]+"${zoo_env[@]}"}; then
+            rm -rf "$dir"
+            echo "error: the zoolander build failed — nothing was reinstalled (see $INSTALL_LOG)" >&2
+            return 1
+        fi
+    fi
+    rm -rf "$dir"
+
+    # Fresh tarballs land in the build output dirs — put those first so
+    # resolve() prefers them over older copies elsewhere.
+    local -a fresh=() merged=()
+    for d in /work/components \
+             "$HERE/otter-shell-build/output/components" \
+             "$HERE/zoolander-build/output/components"; do
+        [ -d "$d" ] && fresh+=("$d")
+    done
+    for x in "${fresh[@]}" "${SEARCH_DIRS[@]}"; do
+        dup=0
+        for y in "${merged[@]+"${merged[@]}"}"; do
+            [ "$y" = "$x" ] && dup=1 && break
+        done
+        [ "$dup" = 0 ] && merged+=("$x")
+    done
+    SEARCH_DIRS=("${merged[@]}")
+
+    echo
+    echo "Reinstalling what was updated ..."
+    INSTALLED=(); MISSING=(); FAILED=()
+    local -a upd_arr=()
+    for row in "${UPDATE_ROWS[@]}"; do
+        IFS=$'\t' read -r rn _ _ verdict <<< "$row"
+        case "$verdict" in
+            behind|unknown) upd_arr+=("$rn") ;;
+        esac
+    done
+    for n in "${upd_arr[@]}"; do
+        install_one "$n"
+    done
+    if printf '%s\n' "${INSTALLED[@]}" | grep -qx otter-lock; then
+        lock_pam_setup
+    fi
+    echo "$(date -Is) update: reinstalled ${#INSTALLED[@]}, failed ${#FAILED[@]}" \
+        | $SUDO tee -a "$INSTALL_LOG" >/dev/null
+    echo
+    printf '  %supdated %s component(s)%s\n' \
+        "$GREEN$BOLD" "${#INSTALLED[@]}" "$RST"
+    if [ ${#FAILED[@]} -gt 0 ]; then
+        printf '  %sfailed:%s %s  (see the error above)\n' \
+            "$RED$BOLD" "$RST" "${FAILED[*]}" >&2
+        return 1
+    fi
+    return 0
+}
+
 # --- menu ------------------------------------------------------------------------
+update_flow() { # menu 5: check, report, confirm, apply
+    update_need_tools || return 1
+    echo
+    echo "Checking what is new ..."
+    if ! update_check; then
+        echo "update check failed — nothing was changed" >&2
+        return 1
+    fi
+    update_report
+    [ ${#UPDATE_ROWS[@]} -eq 0 ] && return 0
+    if [ "$UPDATE_BEHIND" -eq 0 ] && [ "$UPDATE_UNKNOWN" -eq 0 ]; then
+        echo
+        echo "  Everything recorded is up to date — nothing to do."
+        return 0
+    fi
+    echo
+    if confirm "Rebuild with the current train and reinstall these components?"; then
+        update_apply
+    else
+        echo "  skipped — nothing was changed."
+    fi
+    return 0
+}
+
 main() {
     local bar
     bar=$(printf '%.0s─' $(seq 1 35))
     printf '  %s%s%s\n' "$CYAN$BOLD" "╭$bar╮" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" \
-        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17g' 1 '')" "$RST"
+        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17h' 1 '')" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" "╰$bar╯" "$RST"
-    printf '  %s%s%s\n' "$DIM" "build 2026-12-17g — dropped otter-installer from list and build" "$RST"
+    printf '  %s%s%s\n' "$DIM" "build 2026-12-17h — update option: check, rebuild, reinstall" "$RST"
     for d in "${SEARCH_DIRS[@]}"; do
         [ -d "$d" ] && printf '  %s%s%s\n' "$DIM" "$d" "$RST"
     done
@@ -510,13 +941,14 @@ EOF
         # choices: number, label, blurb — labels are padded to one column so
         # every blurb starts at the same place whatever the label length
         printf '\n  %sWhat do you want to install?%s\n\n' "$BOLD" "$RST"
-        local -a c_labels=("Choose otter-shell components" "Zoolander" "Full desktop" "Otter greeter")
+        local -a c_labels=("Choose otter-shell components" "Zoolander" "Full desktop" "Otter greeter" "Update installed components")
         local -a c_blurbs=("select the parts that you want for otter-shell with space, confirm with enter"
                            "desktop shell + zoolander-settings"
                            "everything except the display manager"
-                           "display manager — optional add-on")
+                           "display manager — optional add-on"
+                           "check what is new, rebuild and reinstall what you have")
         local ci
-        for ci in 0 1 2 3; do
+        for ci in 0 1 2 3 4; do
             local pad
             pad=$(printf '%*s' "$(( 31 - ${#c_labels[ci]} ))" '')
             printf '   %s%s%s) %s%s%s  %s\n' \
@@ -572,6 +1004,9 @@ EOF
                     fi
                 fi
                 ;;
+            5)
+                update_flow
+                ;;
             l|L)
                 list_components
                 ;;
@@ -579,7 +1014,7 @@ EOF
                 break
                 ;;
             *)
-                echo "  unknown choice — pick 1-4, l or q"
+                echo "  unknown choice — pick 1-5, l or q"
                 ;;
         esac
         INSTALLED=()
@@ -588,4 +1023,17 @@ EOF
     echo "done."
 }
 
-main "$@"
+# When this file is sourced (for tests or reuse), only the functions above are
+# defined — the menu and CLI dispatch below run only when executed directly.
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    if [ "${1:-}" = "--update-check" ]; then
+        update_need_tools || exit 2
+        update_check || exit 2
+        update_report
+        if [ "$UPDATE_BEHIND" -gt 0 ] || [ "$UPDATE_UNKNOWN" -gt 0 ]; then
+            exit 1
+        fi
+        exit 0
+    fi
+    main "$@"
+fi

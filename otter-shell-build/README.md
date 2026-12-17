@@ -15,6 +15,9 @@ what it already downloaded, so it's much faster.
 
 - `/work/components/` — one file per app. The installer (`../install.sh`)
   reads these.
+- `/work/components/versions` — `name=version` per tarball, so the
+  installer can record what it installed and its update check can compare
+  against the current train.
 - `/work/FAILED` — lists any apps that failed to build. Everything else
   is still built, even if this file exists.
 

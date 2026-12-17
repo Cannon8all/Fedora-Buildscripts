@@ -18,17 +18,22 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # --- versions ---------------------------------------------------------------
-OTR_VERSION=0.2.8
-ZOO_VERSION=0.1.67
-ZS_VERSION=0.13.91
+# All overridable from the environment — the installer's update option uses
+# this to move the stack to the current zenith train: OTR_VERSION, ZOO_VERSION,
+# ZS_VERSION, SETTINGS_DEPS.
+OTR_VERSION=${OTR_VERSION:-0.2.8}
+ZOO_VERSION=${ZOO_VERSION:-0.1.67}
+ZS_VERSION=${ZS_VERSION:-0.13.91}
 LUAJIT_PIN=1edc3e52b67eaf6ce5f809be8e17d6862594b8bc
 OTR_DEB=otr_0.2.8-101pika1_amd64_ac96bc48ca88f9a4.deb
 OTR_DEB_URL="https://ppa.pika-os.com/pool/o/otr/$OTR_DEB"
 # zoolander-settings' dependency closure, at the pins of zenith train 0.13.0
 # (otter-theme pulls in otter-conf, which is not in its own otr.toml).
-SETTINGS_DEPS="otter-geo=0.13.45 otter-utils=0.13.61 otter-conf=0.13.73 \
-    otter-theme=0.13.50 otter-render=0.13.89 otter-wayland=0.13.91 \
-    otter-ui=0.13.86 otter-desktop=0.13.86"
+if [ -z "${SETTINGS_DEPS:-}" ]; then
+    SETTINGS_DEPS="otter-geo=0.13.45 otter-utils=0.13.61 otter-conf=0.13.73 \
+        otter-theme=0.13.50 otter-render=0.13.89 otter-wayland=0.13.91 \
+        otter-ui=0.13.86 otter-desktop=0.13.86"
+fi
 
 WORK=${WORK:-/work}
 SRC=$WORK/src
@@ -78,9 +83,17 @@ chmod +x /usr/local/bin/dpkg-deb
 # otr resolves package dependencies by relative path, so every repo lands as
 # a sibling of the one that depends on it, under /work/src.
 clone() { # <gitea-path> <tag> <dest>
-    if [ ! -d "$3/.git" ]; then
-        git clone -q --depth 1 -b "$2" "https://git.pika-os.com/$1.git" "$3"
+    if [ -d "$3/.git" ]; then
+        # Reuse the clone only when it already sits at the wanted tag — a
+        # different one (an update moved the pins) means re-clone at the tag.
+        if [ "$(cat "$3/.cloned-at" 2>/dev/null)" = "$2" ]; then
+            return 0
+        fi
+        log "note: re-cloning $(basename "$3") at $2 (was $(cat "$3/.cloned-at" 2>/dev/null))"
+        rm -rf "$3"
     fi
+    git clone -q --depth 1 -b "$2" "https://git.pika-os.com/$1.git" "$3"
+    printf '%s\n' "$2" > "$3/.cloned-at"
 }
 
 log "cloning sources"
@@ -285,6 +298,20 @@ mkdir -p "$WORK/components"
         usr/bin/zoolander-settings usr/share/applications/zoolander-settings.desktop \
         usr/share/icons/hicolor/*/apps/zoolander-settings.png
 )
+
+# Version sidecar (the same file the otter-shell build writes into):
+# name=version per tarball, so the installer can record what it installed.
+log "writing component versions"
+V="$WORK/components/versions"
+VNEW=$(mktemp "$WORK/components/.versions.new.XXXXXX")
+printf 'zoolander=%s\nzooland=%s\nzoolander-settings=%s\notr=%s\n' \
+    "$ZOO_VERSION" "$ZOO_VERSION" "$ZS_VERSION" "$OTR_VERSION" > "$VNEW"
+VMERGE=$(mktemp "$WORK/components/.versions.merge.XXXXXX")
+touch "$V"
+awk -F= 'NR == FNR { drop[$1] = 1; next } !($1 in drop)' \
+    <(cut -d= -f1 "$VNEW") "$V" > "$VMERGE"
+cat "$VNEW" "$VMERGE" > "$V"
+rm -f "$VNEW" "$VMERGE"
 
 # Make the results world-readable.
 chmod -R a+rX "$WORK" 2>/dev/null || true
