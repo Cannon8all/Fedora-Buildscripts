@@ -492,9 +492,9 @@ main() {
     bar=$(printf '%.0s─' $(seq 1 35))
     printf '  %s%s%s\n' "$CYAN$BOLD" "╭$bar╮" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" \
-        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17e' 1 '')" "$RST"
+        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17f' 1 '')" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" "╰$bar╯" "$RST"
-    printf '  %s%s%s\n' "$DIM" "build 2026-12-17e — aligned the menu columns" "$RST"
+    printf '  %s%s%s\n' "$DIM" "build 2026-12-17f — reworded the first menu description" "$RST"
     for d in "${SEARCH_DIRS[@]}"; do
         [ -d "$d" ] && printf '  %s%s%s\n' "$DIM" "$d" "$RST"
     done
@@ -511,7 +511,7 @@ EOF
         # every blurb starts at the same place whatever the label length
         printf '\n  %sWhat do you want to install?%s\n\n' "$BOLD" "$RST"
         local -a c_labels=("Choose otter-shell components" "Zoolander" "Full desktop" "Otter greeter")
-        local -a c_blurbs=("tick what parts you want for the otter-shell with space, then press enter"
+        local -a c_blurbs=("select the parts that you want for otter-shell with space, confirm with enter"
                            "desktop shell + zoolander-settings"
                            "everything except the display manager"
                            "display manager — optional add-on")
