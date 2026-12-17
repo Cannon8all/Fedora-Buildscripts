@@ -7,9 +7,9 @@
 # build script (zoolander-build/build.sh or otter-shell-build/build.sh)
 # first and installs afterwards. Numbered choices:
 #
-#   1  Choose components — full checkbox list of every component (over
-#      fifty): space to choose, enter to install (no display manager unless
-#      you tick the greeter yourself)
+#   1  Choose components — checkbox list of the otter-shell apps and the
+#      settings app (zoolander and the greeter are choices 2 and 4, not in
+#      this list)
 #   2  Zoolander + zoolander-settings
 #   3  Full desktop — everything above plus the other apps and the AI extras
 #      (still no display manager; that is choice 4)
@@ -492,9 +492,9 @@ main() {
     bar=$(printf '%.0s─' $(seq 1 35))
     printf '  %s%s%s\n' "$CYAN$BOLD" "╭$bar╮" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" \
-        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17b' 1 '')" "$RST"
+        "$(printf '│%*s%s%*s│' 1 '' 'otter-shell installer · 2026-12-17c' 1 '')" "$RST"
     printf '  %s%s%s\n' "$CYAN$BOLD" "╰$bar╯" "$RST"
-    printf '  %s%s%s\n' "$DIM" "build 2026-12-17b — the component picker scrolls with the up/down arrows" "$RST"
+    printf '  %s%s%s\n' "$DIM" "build 2026-12-17c — component list without zoolander and greeter" "$RST"
     for d in "${SEARCH_DIRS[@]}"; do
         [ -d "$d" ] && printf '  %s%s%s\n' "$DIM" "$d" "$RST"
     done
@@ -523,8 +523,10 @@ EOF
             1)
                 echo
                 local picked=() part i=0 rc=0
+                # zoolander/zoolander-settings and otter-greeter are choices 2
+                # and 4 — they stay out of this list on purpose
                 local parts=("${CORE[@]}" "${SETTINGS[@]}" "${APPS_REST[@]}"
-                              "${EXTRAS[@]}" "${GREETER[@]}" "${ZOOLANDER[@]}")
+                              "${EXTRAS[@]}")
                 local total=${#parts[@]}
                 select_items "${parts[@]}" || rc=$?
                 if [ "$rc" -eq 0 ]; then
